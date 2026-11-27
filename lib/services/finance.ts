@@ -80,12 +80,14 @@ export interface PnlGroomer {
 
 export interface MonthlyPnl {
   period: {
-    month: string;
+    /** AAAA-MM si se pidió un mes; null en un rango de fechas. */
+    month: string | null;
     start: string;
     end: string;
     cut: string;
     is_open: boolean;
-    days_in_month: number;
+    days_in_period: number;
+    days_in_month: number | null;
     days_elapsed: number;
   };
   igv_percent: number;
@@ -113,8 +115,14 @@ export interface MonthlyPnl {
   groomers: PnlGroomer[];
 }
 
-export async function getMonthlyPnl(month?: string): Promise<MonthlyPnl> {
-  const res = await apiFetch(month ? `/admin/finance/pnl?month=${encodeURIComponent(month)}` : "/admin/finance/pnl");
+/** Un mes (AAAA-MM) o un rango de días (AAAA-MM-DD, ambos incluidos; «hoy» = desde y hasta hoy). */
+export type PnlPeriod = { kind: "month"; month: string } | { kind: "range"; from: string; to: string };
+
+export async function getMonthlyPnl(period: PnlPeriod): Promise<MonthlyPnl> {
+  const q = period.kind === "month"
+    ? `month=${encodeURIComponent(period.month)}`
+    : `date_from=${encodeURIComponent(period.from)}&date_to=${encodeURIComponent(period.to)}`;
+  const res = await apiFetch(`/admin/finance/pnl?${q}`);
   if (!res.ok) throw new Error(await parseApiError(res));
   return res.json() as Promise<MonthlyPnl>;
 }

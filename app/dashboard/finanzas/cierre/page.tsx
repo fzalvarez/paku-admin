@@ -3,7 +3,8 @@
 // Cierre mensual / P&L (C-56) con datos reales: ventas sin IGV (de los comprobantes), costo del servicio (insumos,
 // mermas, mano de obra de receta y no utilizada, comisión de la pasarela), margen bruto y utilidad parcial. Cada línea
 // lleva a su detalle (ventas, costeo por servicio, movimientos o groomers) para rastrear el importe hasta la orden o
-// el movimiento. El mes de una venta es el del servicio realizado. Las reglas viven en el backend (feature 0024).
+// el movimiento. La venta va al día del servicio realizado. Período: hoy, un mes o un rango de fechas (en un rango o el
+// mes en curso, el costo del groomer se prorratea por días). Las reglas viven en el backend (feature 0024).
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Download, Loader2, RefreshCw } from "lucide-react";
@@ -15,7 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { downloadCsv } from "@/lib/csv";
 import { PAYMENT_METHOD_LABELS } from "@/lib/labels";
-import { getMonthlyPnl, type LineStatus, type MonthlyPnl, type PnlLine } from "@/lib/services/finance";
+import { getMonthlyPnl, type LineStatus, type MonthlyPnl, type PnlLine, type PnlPeriod } from "@/lib/services/finance";
 import { cn } from "@/lib/utils";
 
 type Detail = "sales" | "costs" | "movements" | "groomers" | "cancelled";
@@ -58,9 +59,28 @@ const mins = (n: number | null) => (n === null ? "—" : `${Math.round(n)} min`)
 const short = (id: string) => id.slice(0, 8);
 const monthLabel = (ym: string) => `${MESES[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
 
-function currentMonth() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+const pad = (n: number) => String(n).padStart(2, "0");
+const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const ym = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+const fullDay = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+
+function presets(): { key: string; label: string; period: PnlPeriod }[] {
+  const now = new Date();
+  const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  return [
+    { key: "today", label: "Hoy", period: { kind: "range", from: ymd(now), to: ymd(now) } },
+    { key: "month", label: "Este mes", period: { kind: "month", month: ym(now) } },
+    { key: "prev", label: "Mes anterior", period: { kind: "month", month: ym(prev) } },
+  ];
+}
+
+const samePeriod = (a: PnlPeriod, b: PnlPeriod) =>
+  a.kind === "month" ? b.kind === "month" && a.month === b.month : b.kind === "range" && a.from === b.from && a.to === b.to;
+
+function periodTitle(p: MonthlyPnl["period"]): string {
+  if (p.month) { const m = monthLabel(p.month); return m.charAt(0).toUpperCase() + m.slice(1); }
+  if (p.start === p.end) return p.start === ymd(new Date()) ? `Hoy, ${fullDay(p.start)}` : fullDay(p.start);
+  return `Del ${fullDay(p.start)} al ${fullDay(p.end)}`;
 }
 
 function StatusBadge({ status }: { status: LineStatus }) {
@@ -77,7 +97,10 @@ function OrderLink({ id, onOpen }: { id: string; onOpen: (id: string) => void })
 }
 
 export default function CierrePage() {
-  const [month, setMonth] = useState(currentMonth);
+  const [period, setPeriod] = useState<PnlPeriod>(() => presets()[1].period);
+  // Rango que se está escribiendo: se consulta cuando las dos fechas están completas y en orden
+  const [draftFrom, setDraftFrom] = useState("");
+  const [draftTo, setDraftTo] = useState("");
   const [data, setData] = useState<MonthlyPnl | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -86,17 +109,22 @@ export default function CierrePage() {
   const [orderId, setOrderId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    if (!/^\d{4}-\d{2}$/.test(month)) return;
     setLoading(true);
     setError("");
     try {
-      setData(await getMonthlyPnl(month));
+      setData(await getMonthlyPnl(period));
     } catch (e) {
       setError(e instanceof Error ? e.message : "No se pudo cargar el P&L.");
     } finally {
       setLoading(false);
     }
-  }, [month]);
+  }, [period]);
+
+  function chooseRange(from: string, to: string) {
+    setDraftFrom(from);
+    setDraftTo(to);
+    if (from && to && from <= to) setPeriod({ kind: "range", from, to });
+  }
 
   useEffect(() => {
     load();
@@ -134,7 +162,7 @@ export default function CierrePage() {
     for (const m of data.movements) {
       rows.push([m.code, m.day, MOVEMENT_LABELS[m.type], m.supply, m.quantity, m.unit_cost, m.cost, m.order_id ?? ""]);
     }
-    downloadCsv(`pnl-${data.period.month}.csv`, rows);
+    downloadCsv(`pnl-${data.period.month ?? `${data.period.start}_${data.period.end}`}.csv`, rows);
   }
 
   const lc = data?.labor_comparison;
@@ -143,15 +171,50 @@ export default function CierrePage() {
     <div className="space-y-4">
       <PageHeader
         title="Cierre mensual / P&L"
-        description="Resultado del mes con datos registrados. La venta y sus costos van al mes en que se realizó el servicio."
+        description="Resultado del período con datos registrados. La venta y sus costos van al día en que se realizó el servicio."
         action={
           <>
-            <Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="w-44" />
             <Button variant="outline" onClick={load} disabled={loading}><RefreshCw className="size-4" /> Actualizar</Button>
             <Button variant="outline" onClick={exportCsv} disabled={!data}><Download className="size-4" /> CSV</Button>
           </>
         }
       />
+
+      {/* Período: atajos de un clic, un mes o un rango de fechas */}
+      <Card>
+        <CardContent className="flex flex-wrap items-end gap-3 pt-4">
+          <div className="flex flex-wrap gap-1">
+            {presets().map((p) => (
+              <Button key={p.key} size="sm" variant={samePeriod(period, p.period) ? "default" : "outline"}
+                onClick={() => { setPeriod(p.period); setDraftFrom(""); setDraftTo(""); }}>
+                {p.label}
+              </Button>
+            ))}
+          </div>
+          <label className="text-xs text-muted-foreground">
+            Mes
+            <Input type="month" className="w-44"
+              value={period.kind === "month" ? period.month : ""}
+              onChange={(e) => { if (e.target.value) { setPeriod({ kind: "month", month: e.target.value }); setDraftFrom(""); setDraftTo(""); } }} />
+          </label>
+          <span className="pb-2 text-xs text-muted-foreground">o</span>
+          <label className="text-xs text-muted-foreground">
+            Desde
+            <Input type="date" className="w-40"
+              value={draftFrom || (period.kind === "range" ? period.from : "")}
+              onChange={(e) => chooseRange(e.target.value, draftTo || (period.kind === "range" ? period.to : ""))} />
+          </label>
+          <label className="text-xs text-muted-foreground">
+            Hasta
+            <Input type="date" className="w-40"
+              value={draftTo || (period.kind === "range" ? period.to : "")}
+              onChange={(e) => chooseRange(draftFrom || (period.kind === "range" ? period.from : ""), e.target.value)} />
+          </label>
+          {draftFrom && draftTo && draftFrom > draftTo && (
+            <p className="pb-2 text-xs text-destructive">La fecha «Desde» debe ser anterior o igual a «Hasta».</p>
+          )}
+        </CardContent>
+      </Card>
 
       {loading && !data ? (
         <p className="flex items-center gap-2 py-8 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Cargando…</p>
@@ -160,10 +223,11 @@ export default function CierrePage() {
       ) : data ? (
         <>
           <p className="text-sm text-muted-foreground">
-            <span className="font-medium capitalize text-foreground">{monthLabel(data.period.month)}</span>
+            <span className="font-medium text-foreground">{periodTitle(data.period)}</span>
             {data.period.is_open
-              ? ` · Mes abierto: datos al ${day(data.period.cut)} (${data.period.days_elapsed} de ${data.period.days_in_month} días). Lo que se registre después aún puede cambiarlo.`
-              : " · Mes completo. Las correcciones posteriores (inventario, costo del groomer) aún pueden cambiarlo."}
+              ? ` · Período en curso: datos al ${day(data.period.cut)} (${data.period.days_elapsed} de ${data.period.days_in_period} días). Lo que se registre después aún puede cambiarlo.`
+              : ` · ${data.period.month ? "Mes completo" : `${data.period.days_in_period} días`}. Las correcciones posteriores (inventario, costo del groomer) aún pueden cambiarlo.`}
+            {!data.period.month && " El costo del groomer se prorratea por los días del período."}
           </p>
 
           <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">

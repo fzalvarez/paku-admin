@@ -138,7 +138,7 @@ así que se filtra en el front, como ya hacía Órdenes. Componente común
 |---|---|
 | Inventario · Insumos | Solo las tarjetas de consumo (sin fechas: octubre). El stock es al día de hoy |
 | Inventario · Movimientos | Fecha del movimiento |
-| Finanzas · Cierre (real, C-56) | Un mes (`YYYY-MM`, el en curso por defecto); la venta y sus costos van al mes del servicio realizado |
+| Finanzas · Cierre (real, C-56, C-58) | Hoy, este mes, mes anterior, un mes (`YYYY-MM`) o un rango de fechas; la venta y sus costos van al día del servicio realizado. En un rango, el costo del groomer se prorratea por días |
 | Finanzas · Pagos | Fecha de la orden (tarjetas y tabla) |
 | Finanzas · Variable groomer | Órdenes del período |
 | CRM · Campañas | Campañas vigentes en algún día del período |
