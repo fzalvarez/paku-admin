@@ -1,10 +1,10 @@
-// Integraciones: el correo saliente (C-44 y C-45: configuración y envíos) y Nubefact (C-47: conexión; la emisión de
-// boletas aún no) son reales; el resto muestra el estado de las demás integraciones de la plataforma. Los otros canales del CRM (WhatsApp, audiencias) están en CRM → Integraciones CRM.
+// Integraciones: el correo saliente (C-44 y C-45: configuración y envíos) y la facturación electrónica con Intifact
+// (C-55) son reales; el resto muestra el estado de las demás integraciones de la plataforma. Los otros canales del CRM (WhatsApp, audiencias) están en CRM → Integraciones CRM.
 
 import Link from "next/link";
 import { PageHeader } from "@/components/dashboard/PageHeader";
 import { EmailSection } from "@/components/integrations/EmailSection";
-import { NubefactCard } from "@/components/integrations/NubefactCard";
+import { IntifactCard } from "@/components/integrations/IntifactCard";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -49,7 +49,7 @@ export default function IntegracionesPage() {
       />
 
       <EmailSection />
-      <NubefactCard />
+      <IntifactCard />
 
       {GRUPOS.map((g) => (
         <Card key={g.titulo}>

@@ -55,6 +55,10 @@ import {
   type GroomerSummary,
 } from "@/lib/services/orders";
 import { getDistrictName } from "@/lib/services/geo";
+import { orderDocuments, soles } from "@/lib/services/invoicing";
+import { DocumentDialog } from "@/components/invoicing/DocumentDialog";
+import { StatusBadge } from "@/components/invoicing/shared";
+import Link from "next/link";
 
 // ── Carga por bloque ─────────────────────────────────────────────────────────
 
@@ -131,6 +135,9 @@ export function OrderDetailSheet({
   const adjustments = useBlock(orderKey, async () =>
     (await listAllOrders()).filter((o) => o.parent_order_id === orderId)
   );
+  // Comprobantes electrónicos de la orden (C-55)
+  const documents = useBlock(orderKey, () => orderDocuments(orderId!));
+  const [openDocument, setOpenDocument] = useState<string | null>(null);
   const [charging, setCharging] = useState(false);
   const [chargeError, setChargeError] = useState<string | null>(null);
 
@@ -626,9 +633,43 @@ export function OrderDetailSheet({
                 {chargeError && <p className="mt-2 text-sm text-destructive">{chargeError}</p>}
               </Section>
             )}
+
+            {/* Comprobante electrónico (C-55) */}
+            {o && o.payment_status === "paid" && (
+              <Section title="Comprobante electrónico">
+                {documents.data && documents.data.length > 0 ? (
+                  <div className="space-y-2">
+                    {documents.data.map((d) => (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => setOpenDocument(d.id)}
+                        className="flex w-full items-center justify-between gap-3 rounded-md border px-3 py-2 text-left text-sm hover:bg-muted"
+                      >
+                        <span>
+                          <span className="font-mono font-semibold">{d.full_number}</span>{" "}
+                          <span className="text-muted-foreground">· {d.customer_name} · {soles(d.total)}</span>
+                        </span>
+                        <StatusBadge status={d.status} />
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <BlockState block={documents} empty="Todavía no tiene comprobante." />
+                )}
+                {!documents.loading &&
+                  !documents.data?.some((d) => !["RECHAZADO", "ANULADO", "ERROR", "COLA_FALLIDA"].includes(d.status)) && (
+                  <Button asChild size="sm" variant="outline" className="mt-3">
+                    <Link href="/dashboard/facturacion">Emitir desde Facturación electrónica</Link>
+                  </Button>
+                )}
+              </Section>
+            )}
           </div>
         </SheetContent>
       </Sheet>
+
+      <DocumentDialog id={openDocument} onClose={() => setOpenDocument(null)} onChanged={() => setVersion((v) => v + 1)} />
 
       <Dialog open={!!bigPhoto} onOpenChange={(v) => !v && setBigPhoto(null)}>
         <DialogContent className="sm:max-w-3xl">
