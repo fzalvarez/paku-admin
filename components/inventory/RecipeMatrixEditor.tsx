@@ -18,12 +18,14 @@ import {
 } from "@/lib/services/pricing";
 import {
   getRecipe,
+  getStockAvailability,
   minutesLabel,
   saveRecipe,
   soles,
   type Recipe,
   type RecipeCell,
   type RecipeCellInput,
+  type StockAvailability,
   type Supply,
 } from "@/lib/services/inventory";
 import type { PriceTarget } from "@/components/pricing/PriceMatrixEditor";
@@ -35,6 +37,9 @@ type Draft = Record<string, DraftCell>;
 
 const LABOR = "labor";
 const COST = "cost";
+const AVAIL = "availability";
+
+const qty = (n: number) => n.toLocaleString("es-PE", { maximumFractionDigits: 2 });
 
 const num = (s: string | undefined) => (s == null || s.trim() === "" ? null : Number(s.replace(",", ".")));
 const same = (a: number | null, b: number | null) =>
@@ -98,8 +103,12 @@ export function RecipeMatrixEditor({ config, target, targets, supplies }: Props)
   const [addSupply, setAddSupply] = useState("");
   const [copyFrom, setCopyFrom] = useState("");
   const [saving, setSaving] = useState(false);
+  const [avail, setAvail] = useState<StockAvailability | null>(null);
 
   const supplyById = useMemo(() => Object.fromEntries(supplies.map((s) => [s.id, s])), [supplies]);
+  const availById = useMemo(() => Object.fromEntries((avail?.supplies ?? []).map((a) => [a.supply_id, a])), [avail]);
+  // Disponible para vender (stock − lo vendido sin realizar); sin movimientos = 0
+  const availableOf = (supplyId: string) => availById[supplyId]?.available ?? 0;
   const fallback = config.fallback_category;
 
   function apply(r: Recipe | null) {
@@ -118,6 +127,8 @@ export function RecipeMatrixEditor({ config, target, targets, supplies }: Props)
       const [r, rules] = await Promise.all([getRecipe(target.id), listActiveRules(target.id)]);
       apply(r);
       setPrices(rulesToMatrix(rules, config).values);
+      // La disponibilidad no bloquea la receta si falla
+      getStockAvailability().then(setAvail).catch(() => setAvail(null));
     } catch (e) {
       setError(e instanceof Error ? e.message : "No se pudo cargar la receta.");
     } finally {
@@ -212,9 +223,14 @@ export function RecipeMatrixEditor({ config, target, targets, supplies }: Props)
     if (i >= 0) savedCells[cellKey(c.breed_category, i)] = c;
   }
   const pricedWithoutRecipe = Object.keys(prices).filter((k) => !savedCells[k]).length;
+  const blockedCells = Object.entries(savedCells).filter(([, c]) => c.lines.some((l) => l.quantity > availableOf(l.supply_id) + 1e-6));
+  const shortCells: Record<string, number> = {};
+  for (const [, c] of blockedCells) {
+    for (const l of c.lines) if (l.quantity > availableOf(l.supply_id) + 1e-6) shortCells[l.supply_id] = (shortCells[l.supply_id] ?? 0) + 1;
+  }
   const available = supplies.filter((s) => s.is_active && !layers.includes(s.id));
   const groups = Array.from(new Set(targets.map((t) => t.group)));
-  const layerSupply = layer !== LABOR && layer !== COST ? supplyById[layer] : null;
+  const layerSupply = layer !== LABOR && layer !== COST && layer !== AVAIL ? supplyById[layer] : null;
 
   return (
     <div className="space-y-4">
@@ -237,14 +253,26 @@ export function RecipeMatrixEditor({ config, target, targets, supplies }: Props)
           <div className="flex gap-1 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible lg:pb-0">
             <LayerTab active={layer === COST} onClick={() => setLayer(COST)}>Costo y margen</LayerTab>
             <LayerTab active={layer === LABOR} onClick={() => setLayer(LABOR)}>Minutos de groomer</LayerTab>
+            <LayerTab active={layer === AVAIL} onClick={() => setLayer(AVAIL)}>
+              <span>Disponibilidad</span>
+              {avail && (blockedCells.length > 0
+                ? <span className="shrink-0 rounded-full bg-red-100 px-1.5 text-xs text-red-700">{blockedCells.length} sin stock</span>
+                : <span className="shrink-0 text-xs text-emerald-700">OK</span>)}
+            </LayerTab>
             <p className="hidden px-3 pt-3 pb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground lg:block">
               Insumos ({layers.length})
             </p>
             <span className="mx-1 w-px shrink-0 bg-border lg:hidden" aria-hidden />
             {layers.map((id) => (
-              <LayerTab key={id} active={layer === id} onClick={() => setLayer(id)} title={supplyById[id]?.name}>
-                <span className="truncate">{supplyById[id]?.name ?? "Insumo"}</span>
-                <span className="shrink-0 text-xs text-muted-foreground">{supplyById[id]?.consumption_unit}</span>
+              <LayerTab key={id} active={layer === id} onClick={() => setLayer(id)}
+                title={`${supplyById[id]?.name ?? ""}${avail ? ` · disponible ${qty(availableOf(id))} ${supplyById[id]?.consumption_unit ?? ""}` : ""}`}>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  {avail && <span className={cn("size-2 shrink-0 rounded-full", shortCells[id] ? "bg-red-500" : "bg-emerald-500")} aria-hidden />}
+                  <span className="truncate">{supplyById[id]?.name ?? "Insumo"}</span>
+                </span>
+                <span className={cn("shrink-0 text-xs", shortCells[id] ? "font-semibold text-red-700" : "text-muted-foreground")}>
+                  {avail ? `${qty(availableOf(id))} ${supplyById[id]?.consumption_unit ?? ""}` : supplyById[id]?.consumption_unit}
+                </span>
               </LayerTab>
             ))}
           </div>
@@ -269,7 +297,13 @@ export function RecipeMatrixEditor({ config, target, targets, supplies }: Props)
         </nav>
 
         <div className="min-w-0 space-y-4">
-          {layer === COST ? (
+          {layer === AVAIL ? (
+        <AvailabilityView
+          config={config} cells={savedCells} prices={prices} avail={avail} supplyById={supplyById}
+          availableOf={availableOf} isAddon={target.type === "addon"} dirty={dirty}
+          onRefresh={() => getStockAvailability().then(setAvail).catch(() => setAvail(null))}
+        />
+      ) : layer === COST ? (
             <CostGrid config={config} cells={savedCells} prices={prices} fallback={fallback} pricedWithoutRecipe={pricedWithoutRecipe} dirty={dirty} igvPercent={recipe?.igv_percent ?? null} laborRate={recipe?.labor_rate ?? null} />
           ) : (
             <>
@@ -373,6 +407,143 @@ export function RecipeMatrixEditor({ config, target, targets, supplies }: Props)
         {invalid && <span className="text-sm text-destructive">Hay valores no válidos.</span>}
         {dirty && !invalid && <span className="text-sm text-amber-700">Hay cambios sin guardar (celdas en amarillo).</span>}
       </div>
+    </div>
+  );
+}
+
+/** Cuántos servicios permite cada celda con lo disponible para vender, y qué insumo falta (lo que ve la tienda). */
+function AvailabilityView({ config, cells, prices, avail, supplyById, availableOf, isAddon, dirty, onRefresh }: {
+  config: PriceConfig;
+  cells: Record<string, RecipeCell>;
+  prices: Record<string, number>;
+  avail: StockAvailability | null;
+  supplyById: Record<string, Supply>;
+  availableOf: (supplyId: string) => number;
+  isAddon: boolean;
+  dirty: boolean;
+  onRefresh: () => void;
+}) {
+  if (!avail) return <p className="text-sm text-muted-foreground">No se pudo cargar la disponibilidad de insumos.</p>;
+  const used = Array.from(new Set(Object.values(cells).flatMap((c) => c.lines.map((l) => l.supply_id))));
+  const pending = avail.pending_orders;
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border bg-background p-3 text-xs text-muted-foreground">
+        <p className="max-w-3xl">
+          <span className="font-medium text-foreground">Disponible = stock − lo reservado</span> por los {pending.length} servicios
+          vendidos (pagados) que aún no se realizan. Si una celda pide más de lo disponible, la tienda muestra ese servicio
+          «No disponible por ahora» para las mascotas de esa celda.
+          {isAddon && " En un adicional también debe alcanzar el servicio base."}
+          {dirty && <span className="text-amber-700"> Se calcula con la receta guardada (hay cambios sin guardar).</span>}
+        </p>
+        <Button size="sm" variant="outline" onClick={onRefresh}>Actualizar</Button>
+      </div>
+
+      {used.length > 0 && (
+        <div className="overflow-x-auto rounded-lg border bg-background">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b bg-muted/50 text-left">
+                <th className="px-3 py-2 font-medium">Insumo de la receta</th>
+                <th className="px-3 py-2 text-right font-medium">Stock</th>
+                <th className="px-3 py-2 text-right font-medium">Reservado</th>
+                <th className="px-3 py-2 text-right font-medium">Disponible</th>
+              </tr>
+            </thead>
+            <tbody>
+              {used.map((id) => {
+                const a = avail.supplies.find((x) => x.supply_id === id);
+                const unit = supplyById[id]?.consumption_unit ?? "";
+                const value = availableOf(id);
+                return (
+                  <tr key={id} className="border-b last:border-0">
+                    <td className="px-3 py-2">{supplyById[id]?.name ?? a?.name ?? "Insumo"}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{qty(a?.stock ?? 0)} {unit}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">
+                      {qty(a?.committed ?? 0)} {unit}
+                      {a?.committed_orders ? <span className="block text-xs text-muted-foreground">{a.committed_orders} servicios</span> : null}
+                    </td>
+                    <td className={cn("px-3 py-2 text-right font-medium tabular-nums", value <= 0 && "text-red-700")}>{qty(value)} {unit}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <div className="overflow-x-auto rounded-lg border bg-background">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b bg-muted/50">
+              <th className="px-3 py-2 text-left font-medium">Tipo de pelaje</th>
+              {config.weight_tiers.map((t, i) => (
+                <th key={i} className="px-2 py-2 text-left font-medium whitespace-nowrap">{tierLabel(t)}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {config.categories.map((c) => (
+              <tr key={c.key} className="border-b last:border-0">
+                <td className="px-3 py-2 font-medium whitespace-nowrap">{c.label}</td>
+                {config.weight_tiers.map((_, i) => {
+                  const k = cellKey(c.key, i);
+                  const cell = cells[k];
+                  const lines = (cell?.lines ?? []).filter((l) => l.quantity > 0);
+                  if (lines.length === 0) {
+                    return (
+                      <td key={i} className={cn("px-2 py-2 text-xs text-muted-foreground", prices[k] == null && "bg-muted/40")}>
+                        {prices[k] == null ? "—" : "Sin insumos"}
+                      </td>
+                    );
+                  }
+                  const missing = lines.filter((l) => l.quantity > availableOf(l.supply_id) + 1e-6);
+                  const possible = Math.min(...lines.map((l) => Math.floor(Math.max(availableOf(l.supply_id), 0) / l.quantity + 1e-9)));
+                  return (
+                    <td key={i} className={cn("px-2 py-2 align-top text-xs", missing.length ? "bg-red-50 dark:bg-red-950/40" : possible <= 3 ? "bg-amber-50 dark:bg-amber-950/40" : "")}>
+                      {missing.length ? (
+                        <>
+                          <span className="font-semibold text-red-700">No se vende</span>
+                          {missing.map((l) => (
+                            <span key={l.supply_id} className="block text-red-700">
+                              Falta {supplyById[l.supply_id]?.name ?? "insumo"}: pide {qty(l.quantity)}, hay {qty(availableOf(l.supply_id))}
+                            </span>
+                          ))}
+                        </>
+                      ) : (
+                        <span className={cn("font-medium", possible <= 3 ? "text-amber-700" : "text-emerald-700")}>
+                          {possible} {possible === 1 ? "servicio" : "servicios"}
+                        </span>
+                      )}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {pending.length > 0 && (
+        <details className="rounded-lg border bg-background p-3 text-sm">
+          <summary className="cursor-pointer font-medium">
+            {pending.length} servicios vendidos sin realizar reservan insumos
+          </summary>
+          <p className="mt-2 text-xs text-muted-foreground">
+            Si alguno ya se hizo o no se hará, ciérralo o cancélalo en Órdenes para liberar los insumos.
+          </p>
+          <ul className="mt-2 space-y-1 text-xs">
+            {pending.map((o) => (
+              <li key={o.order_id} className="flex flex-wrap gap-x-3">
+                <span className="font-mono">{o.order_id.slice(0, 8)}</span>
+                <span>creada {o.created_at.slice(0, 10)}</span>
+                <span>{o.reserved_date ? `reservada para ${o.reserved_date}` : o.scheduled_at ? `programada ${o.scheduled_at.slice(0, 10)}` : "sin fecha"}</span>
+                <span className="text-muted-foreground">{o.status} · {o.payment_status}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </div>
   );
 }

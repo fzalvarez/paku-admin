@@ -325,6 +325,33 @@ export const listRecipes = () => getJson<RecipeSummary[]>("/admin/inventory/reci
 export const getRecipe = (targetId: string) =>
   getJson<Recipe | null>(`/admin/inventory/recipes/${encodeURIComponent(targetId)}`);
 
+// Disponibilidad para vender (paku-backend C-59): stock − lo que consumirán los servicios vendidos sin realizar.
+export interface SupplyAvailability {
+  supply_id: string;
+  sku: string;
+  name: string;
+  consumption_unit: string;
+  stock: number;
+  committed: number;
+  /** Lo que la tienda puede vender: si una celda de receta pide más, ese servicio sale «no disponible». */
+  available: number;
+  committed_orders: number;
+}
+
+export interface StockAvailability {
+  supplies: SupplyAvailability[];
+  pending_orders: {
+    order_id: string;
+    status: string;
+    payment_status: string;
+    scheduled_at: string | null;
+    reserved_date: string | null;
+    created_at: string;
+  }[];
+}
+
+export const getStockAvailability = () => getJson<StockAvailability>("/admin/inventory/availability");
+
 export const listRecipeVersions = (targetId: string) =>
   getJson<Recipe[]>(`/admin/inventory/recipes/${encodeURIComponent(targetId)}/versions`);
 
