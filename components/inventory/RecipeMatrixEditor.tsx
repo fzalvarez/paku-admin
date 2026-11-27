@@ -231,125 +231,136 @@ export function RecipeMatrixEditor({ config, target, targets, supplies }: Props)
         <Alert>{outside.length} celda(s) de la receta usan tramos de peso que ya no están en la tabla de precios; se quitan al guardar.</Alert>
       )}
 
-      {/* ── Capas ───────────────────────────────────────────── */}
-      <div className="flex flex-wrap items-center gap-1 border-b">
-        <LayerTab active={layer === COST} onClick={() => setLayer(COST)}>Costo y margen</LayerTab>
-        <LayerTab active={layer === LABOR} onClick={() => setLayer(LABOR)}>Minutos de groomer</LayerTab>
-        {layers.map((id) => (
-          <LayerTab key={id} active={layer === id} onClick={() => setLayer(id)}>
-            {supplyById[id]?.name ?? "Insumo"} <span className="text-xs text-muted-foreground">({supplyById[id]?.consumption_unit})</span>
-          </LayerTab>
-        ))}
-        <div className="ml-auto flex items-center gap-2 pb-1">
-          <select className="h-8 rounded-md border bg-background px-2 text-sm" value={addSupply} onChange={(e) => setAddSupply(e.target.value)}>
-            <option value="">Agregar insumo…</option>
-            {available.map((s) => <option key={s.id} value={s.id}>{s.sku} · {s.name}</option>)}
-          </select>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!addSupply}
-            onClick={() => {
-              setLayers((p) => [...p, addSupply]);
-              setLayer(addSupply);
-              setAddSupply("");
-            }}
-          >
-            <Plus className="size-4" /> Agregar
-          </Button>
+      {/* ── Capas: panel lateral (una vista por clic, sin filas de pestañas) ── */}
+      <div className="grid gap-4 lg:grid-cols-[16rem_minmax(0,1fr)]">
+        <nav aria-label="Capas de la receta" className="min-w-0 lg:sticky lg:top-4 lg:self-start">
+          <div className="flex gap-1 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible lg:pb-0">
+            <LayerTab active={layer === COST} onClick={() => setLayer(COST)}>Costo y margen</LayerTab>
+            <LayerTab active={layer === LABOR} onClick={() => setLayer(LABOR)}>Minutos de groomer</LayerTab>
+            <p className="hidden px-3 pt-3 pb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground lg:block">
+              Insumos ({layers.length})
+            </p>
+            <span className="mx-1 w-px shrink-0 bg-border lg:hidden" aria-hidden />
+            {layers.map((id) => (
+              <LayerTab key={id} active={layer === id} onClick={() => setLayer(id)} title={supplyById[id]?.name}>
+                <span className="truncate">{supplyById[id]?.name ?? "Insumo"}</span>
+                <span className="shrink-0 text-xs text-muted-foreground">{supplyById[id]?.consumption_unit}</span>
+              </LayerTab>
+            ))}
+          </div>
+          <div className="mt-3 flex gap-2 lg:flex-col">
+            <select className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm" value={addSupply} onChange={(e) => setAddSupply(e.target.value)}>
+              <option value="">Agregar insumo…</option>
+              {available.map((s) => <option key={s.id} value={s.id}>{s.sku} · {s.name}</option>)}
+            </select>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!addSupply}
+              onClick={() => {
+                setLayers((p) => [...p, addSupply]);
+                setLayer(addSupply);
+                setAddSupply("");
+              }}
+            >
+              <Plus className="size-4" /> Agregar
+            </Button>
+          </div>
+        </nav>
+
+        <div className="min-w-0 space-y-4">
+          {layer === COST ? (
+            <CostGrid config={config} cells={savedCells} prices={prices} fallback={fallback} pricedWithoutRecipe={pricedWithoutRecipe} dirty={dirty} igvPercent={recipe?.igv_percent ?? null} laborRate={recipe?.labor_rate ?? null} />
+          ) : (
+            <>
+              <div className="flex flex-wrap items-end gap-4 rounded-lg border bg-background p-3">
+                <div className="space-y-1">
+                  <p className="text-xs font-medium text-muted-foreground">Copiar receta de</p>
+                  <div className="flex items-center gap-2">
+                    <select className="h-9 w-64 rounded-md border bg-background px-2 text-sm" value={copyFrom} onChange={(e) => setCopyFrom(e.target.value)}>
+                      <option value="">Elige servicio o adicional</option>
+                      {groups.map((g) => (
+                        <optgroup key={g} label={g}>
+                          {targets.filter((t) => t.group === g && t.id !== target.id).map((t) => (
+                            <option key={t.id} value={t.id}>{t.type === "addon" ? `${t.name} (adicional)` : t.name}</option>
+                          ))}
+                        </optgroup>
+                      ))}
+                    </select>
+                    <Button variant="outline" onClick={handleCopy} disabled={!copyFrom}>Copiar</Button>
+                  </div>
+                </div>
+                {layerSupply && (
+                  <Button variant="ghost" size="sm" onClick={() => removeLayer(layerSupply.id)}>
+                    <Trash2 className="size-4" /> Quitar {layerSupply.name} de la receta
+                  </Button>
+                )}
+                <p className="flex-1 text-xs text-muted-foreground">
+                  {layer === LABOR
+                    ? "Minutos que el groomer dedica al servicio en cada celda (estimado; se compara con el tiempo real)."
+                    : `Cantidad de ${layerSupply?.name ?? "insumo"} en ${layerSupply?.consumption_unit ?? "su unidad"} por servicio.`}{" "}
+                  Las celdas en gris no tienen precio en la tabla de precios.
+                </p>
+              </div>
+
+              <div className="overflow-x-auto rounded-lg border bg-background">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b bg-muted/50">
+                      <th className="px-3 py-2 text-left font-medium">Tipo de pelaje</th>
+                      {config.weight_tiers.map((t, i) => (
+                        <th key={i} className="px-2 py-2 text-left font-medium whitespace-nowrap">{tierLabel(t)}</th>
+                      ))}
+                      <th className="px-2 py-2" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {config.categories.map((c) => (
+                      <tr key={c.key} className={cn("border-b last:border-0", c.key === fallback && "bg-muted/30")}>
+                        <td className="px-3 py-2 font-medium whitespace-nowrap">
+                          {c.label}
+                          {c.key === fallback && (
+                            <span className="block text-xs font-normal text-muted-foreground">Mestizos sin manto y razas no listadas (sin respaldo: solo cotiza esta fila)</span>
+                          )}
+                        </td>
+                        {config.weight_tiers.map((_, i) => {
+                          const k = cellKey(c.key, i);
+                          const v = valueOf(k);
+                          const savedV = (layer === LABOR ? saved[k]?.labor : saved[k]?.lines[layer]) ?? "";
+                          const n = num(v);
+                          return (
+                            <td key={i} className="px-2 py-1.5">
+                              <Input
+                                inputMode="decimal"
+                                className={cn(
+                                  "h-8 w-20 tabular-nums",
+                                  prices[k] == null && "bg-muted/60",
+                                  num(v) !== num(savedV) && "border-amber-500 bg-amber-50",
+                                  n != null && (Number.isNaN(n) || n < 0) && "border-destructive",
+                                )}
+                                placeholder="—"
+                                title={prices[k] == null ? "Sin precio en la tabla de precios" : `Precio ${soles(prices[k])}`}
+                                value={v}
+                                onChange={(e) => setValue(k, e.target.value)}
+                                aria-label={`${c.label}, ${tierLabel(config.weight_tiers[i])}`}
+                              />
+                            </td>
+                          );
+                        })}
+                        <td className="px-2 py-1.5">
+                          <Button size="xs" variant="ghost" title="Copiar el primer valor de la fila a las celdas vacías" onClick={() => fillRow(c.key)}>
+                            → fila
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
         </div>
       </div>
-
-      {layer === COST ? (
-        <CostGrid config={config} cells={savedCells} prices={prices} fallback={fallback} pricedWithoutRecipe={pricedWithoutRecipe} dirty={dirty} igvPercent={recipe?.igv_percent ?? null} laborRate={recipe?.labor_rate ?? null} />
-      ) : (
-        <>
-          <div className="flex flex-wrap items-end gap-4 rounded-lg border bg-background p-3">
-            <div className="space-y-1">
-              <p className="text-xs font-medium text-muted-foreground">Copiar receta de</p>
-              <div className="flex items-center gap-2">
-                <select className="h-9 w-64 rounded-md border bg-background px-2 text-sm" value={copyFrom} onChange={(e) => setCopyFrom(e.target.value)}>
-                  <option value="">Elige servicio o adicional</option>
-                  {groups.map((g) => (
-                    <optgroup key={g} label={g}>
-                      {targets.filter((t) => t.group === g && t.id !== target.id).map((t) => (
-                        <option key={t.id} value={t.id}>{t.type === "addon" ? `${t.name} (adicional)` : t.name}</option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
-                <Button variant="outline" onClick={handleCopy} disabled={!copyFrom}>Copiar</Button>
-              </div>
-            </div>
-            {layerSupply && (
-              <Button variant="ghost" size="sm" onClick={() => removeLayer(layerSupply.id)}>
-                <Trash2 className="size-4" /> Quitar {layerSupply.name} de la receta
-              </Button>
-            )}
-            <p className="flex-1 text-xs text-muted-foreground">
-              {layer === LABOR
-                ? "Minutos que el groomer dedica al servicio en cada celda (estimado; se compara con el tiempo real)."
-                : `Cantidad de ${layerSupply?.name ?? "insumo"} en ${layerSupply?.consumption_unit ?? "su unidad"} por servicio.`}{" "}
-              Las celdas en gris no tienen precio en la tabla de precios.
-            </p>
-          </div>
-
-          <div className="overflow-x-auto rounded-lg border bg-background">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b bg-muted/50">
-                  <th className="px-3 py-2 text-left font-medium">Tipo de pelaje</th>
-                  {config.weight_tiers.map((t, i) => (
-                    <th key={i} className="px-2 py-2 text-left font-medium whitespace-nowrap">{tierLabel(t)}</th>
-                  ))}
-                  <th className="px-2 py-2" />
-                </tr>
-              </thead>
-              <tbody>
-                {config.categories.map((c) => (
-                  <tr key={c.key} className={cn("border-b last:border-0", c.key === fallback && "bg-muted/30")}>
-                    <td className="px-3 py-2 font-medium whitespace-nowrap">
-                      {c.label}
-                      {c.key === fallback && (
-                        <span className="block text-xs font-normal text-muted-foreground">Mestizos sin manto y razas no listadas (sin respaldo: solo cotiza esta fila)</span>
-                      )}
-                    </td>
-                    {config.weight_tiers.map((_, i) => {
-                      const k = cellKey(c.key, i);
-                      const v = valueOf(k);
-                      const savedV = (layer === LABOR ? saved[k]?.labor : saved[k]?.lines[layer]) ?? "";
-                      const n = num(v);
-                      return (
-                        <td key={i} className="px-2 py-1.5">
-                          <Input
-                            inputMode="decimal"
-                            className={cn(
-                              "h-8 w-20 tabular-nums",
-                              prices[k] == null && "bg-muted/60",
-                              num(v) !== num(savedV) && "border-amber-500 bg-amber-50",
-                              n != null && (Number.isNaN(n) || n < 0) && "border-destructive",
-                            )}
-                            placeholder="—"
-                            title={prices[k] == null ? "Sin precio en la tabla de precios" : `Precio ${soles(prices[k])}`}
-                            value={v}
-                            onChange={(e) => setValue(k, e.target.value)}
-                            aria-label={`${c.label}, ${tierLabel(config.weight_tiers[i])}`}
-                          />
-                        </td>
-                      );
-                    })}
-                    <td className="px-2 py-1.5">
-                      <Button size="xs" variant="ghost" title="Copiar el primer valor de la fila a las celdas vacías" onClick={() => fillRow(c.key)}>
-                        → fila
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </>
-      )}
 
       {error && <p className="text-sm text-destructive">{error}</p>}
       {notice && !error && <p className="text-sm text-muted-foreground">{notice}</p>}
@@ -466,13 +477,20 @@ function CostGrid({
   );
 }
 
-function LayerTab({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+/** Una capa de la receta. En pantallas anchas, fila de la lista lateral; en angostas, pastilla en una fila con scroll. */
+function LayerTab({ active, onClick, title, children }: {
+  active: boolean; onClick: () => void; title?: string; children: React.ReactNode;
+}) {
   return (
     <button
+      type="button"
       onClick={onClick}
+      title={title}
+      aria-current={active ? "true" : undefined}
       className={cn(
-        "-mb-px border-b-2 px-3 py-2 text-sm font-medium whitespace-nowrap",
-        active ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
+        "flex shrink-0 items-center justify-between gap-2 rounded-md px-3 py-1.5 text-left text-sm font-medium whitespace-nowrap",
+        "lg:w-full lg:shrink",
+        active ? "bg-primary/10 text-primary" : "text-muted-foreground hover:bg-muted hover:text-foreground",
       )}
     >
       {children}
