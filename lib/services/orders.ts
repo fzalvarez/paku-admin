@@ -93,6 +93,21 @@ export async function reviewOrder(orderId: string, approved: boolean, note?: str
   );
 }
 
+/** Cobro hecho fuera de la app (C-63): efectivo, transferencia u otro, con nota. Solo con pago pendiente o fallido. */
+export async function registerManualPayment(
+  orderId: string,
+  method: "cash" | "transfer" | "other",
+  note: string,
+): Promise<Order> {
+  return json(
+    await apiFetch(`/admin/orders/${orderId}/register-payment`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ method, note }),
+    })
+  );
+}
+
 export async function cancelOrder(orderId: string): Promise<Order> {
   return json(await apiFetch(`/admin/orders/${orderId}/cancel`, { method: "POST" }));
 }

@@ -51,6 +51,7 @@ import {
   getStopDetail,
   listAllOrders,
   listGroomers,
+  registerManualPayment,
   reviewOrder,
   type GroomerSummary,
 } from "@/lib/services/orders";
@@ -140,6 +141,29 @@ export function OrderDetailSheet({
   const [openDocument, setOpenDocument] = useState<string | null>(null);
   const [charging, setCharging] = useState(false);
   const [chargeError, setChargeError] = useState<string | null>(null);
+
+  // Cobro hecho fuera de la app (C-63)
+  const [payOpen, setPayOpen] = useState(false);
+  const [payMethod, setPayMethod] = useState<"cash" | "transfer" | "other">("transfer");
+  const [payNote, setPayNote] = useState("");
+  const [paying, setPaying] = useState(false);
+  const [payError, setPayError] = useState<string | null>(null);
+  const submitManualPayment = async () => {
+    if (!orderId) return;
+    setPaying(true);
+    setPayError(null);
+    try {
+      await registerManualPayment(orderId, payMethod, payNote.trim());
+      setPayOpen(false);
+      setPayNote("");
+      setVersion((v) => v + 1);
+      onChanged?.();
+    } catch (e) {
+      setPayError(e instanceof Error ? e.message : "Error de conexión");
+    } finally {
+      setPaying(false);
+    }
+  };
 
   // Revisión previa (C-29): aprobar habilita asignar; rechazar cancela la orden
   const [reviewing, setReviewing] = useState(false);
@@ -242,6 +266,27 @@ export function OrderDetailSheet({
                       o.payment_method ? ` · ${label(PAYMENT_METHOD_LABELS, o.payment_method)}` : ""
                     }`}
                   />
+                  {o.payment_note && (
+                    <div className="col-span-2">
+                      <Field
+                        name="Cobro registrado a mano"
+                        value={
+                          <span className="text-sm font-normal">
+                            {o.payment_note}
+                            <span className="block text-xs text-muted-foreground">{fmtDateTime(o.payment_registered_at)}</span>
+                          </span>
+                        }
+                      />
+                    </div>
+                  )}
+                  {o.status !== "cancelled" && (o.payment_status === "pending" || o.payment_status === "failed") && (
+                    <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                      <span>Pago {o.payment_status === "failed" ? "fallido" : "pendiente"}. ¿Se cobró fuera de la app?</span>
+                      <Button size="sm" variant="outline" className="h-7" onClick={() => { setPayError(null); setPayOpen(true); }}>
+                        Registrar cobro manual
+                      </Button>
+                    </div>
+                  )}
                   <Field name="Día reservado" value={fmtYmd(reservedDate(o))} />
                   <Field name="Programada" value={fmtDateTime(o.scheduled_at)} />
                   <Field name="Groomer" value={groomerName(o.groomer_id)} />
@@ -670,6 +715,48 @@ export function OrderDetailSheet({
       </Sheet>
 
       <DocumentDialog id={openDocument} onClose={() => setOpenDocument(null)} onChanged={() => setVersion((v) => v + 1)} />
+
+      {/* Cobro hecho fuera de la app (C-63) */}
+      <Dialog open={payOpen} onOpenChange={(v) => !v && !paying && setPayOpen(false)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Registrar cobro manual</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 text-sm">
+            <p className="text-muted-foreground">
+              La orden quedará pagada por {order.data ? fmtTotal(order.data) : "su total"}. Usa esto solo si el cliente pagó
+              fuera de la app; queda registrado quién y cuándo.
+            </p>
+            <div className="space-y-1">
+              <p className="text-xs font-medium text-muted-foreground">Cómo se cobró</p>
+              <div className="flex gap-2">
+                {(["cash", "transfer", "other"] as const).map((m) => (
+                  <Button key={m} size="sm" variant={payMethod === m ? "default" : "outline"} onClick={() => setPayMethod(m)}>
+                    {label(PAYMENT_METHOD_LABELS, m)}
+                  </Button>
+                ))}
+              </div>
+            </div>
+            <label className="block space-y-1">
+              <span className="text-xs font-medium text-muted-foreground">Nota (obligatoria)</span>
+              <textarea
+                className="min-h-20 w-full rounded-md border bg-background px-3 py-2 text-sm"
+                placeholder="N.º de operación, banco, quién recibió el efectivo…"
+                maxLength={500}
+                value={payNote}
+                onChange={(e) => setPayNote(e.target.value)}
+              />
+            </label>
+            {payError && <p className="text-sm text-destructive">{payError}</p>}
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setPayOpen(false)} disabled={paying}>Cancelar</Button>
+              <Button onClick={submitManualPayment} disabled={paying || payNote.trim().length < 3}>
+                {paying ? "Registrando…" : "Registrar cobro"}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={!!bigPhoto} onOpenChange={(v) => !v && setBigPhoto(null)}>
         <DialogContent className="sm:max-w-3xl">

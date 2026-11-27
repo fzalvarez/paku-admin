@@ -71,6 +71,8 @@ export const PAYMENT_METHOD_LABELS: Record<string, string> = {
   card: "Tarjeta",
   yape: "Yape",
   cash: "Efectivo",
+  transfer: "Transferencia",
+  other: "Otro",
 };
 
 export const PHOTO_KIND_LABELS: Record<string, string> = {

@@ -16,6 +16,10 @@ export type Order = {
   scheduled_at?: string | null;
   payment_status?: string | null;
   payment_method?: string | null;
+  // Cobro registrado a mano por un admin (C-63); null si se pagó por la app
+  payment_note?: string | null;
+  payment_registered_by?: string | null;
+  payment_registered_at?: string | null;
   parent_order_id?: string | null; // presente solo en órdenes de ajuste (cargo extra por peso)
   hold_id?: string | null;
   // Día que reservó el cliente (YYYY-MM-DD). Pedido C-21; mientras no exista se lee de items_snapshot.
