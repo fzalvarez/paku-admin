@@ -13,6 +13,9 @@ import { fmtDateTime } from "@/lib/orders";
 import { cn } from "@/lib/utils";
 import { getSettings, updateSettings, type GeneralSettings, type SettingField, type SettingValue } from "@/lib/services/settings";
 
+// Tipos que se envían como número (amount = S/, p. ej. la comisión fija de Culqi)
+const NUMERIC: string[] = ["percent", "int", "amount"];
+
 const toText = (v: SettingValue) => (v == null ? "" : String(v));
 
 export default function ParametrosPage() {
@@ -41,7 +44,7 @@ export default function ParametrosPage() {
     const values: Record<string, SettingValue> = {};
     for (const f of changed) {
       const raw = draft[f.key].trim();
-      values[f.key] = raw === "" ? null : f.type === "percent" || f.type === "int" ? Number(raw.replace(",", ".")) : raw;
+      values[f.key] = raw === "" ? null : NUMERIC.includes(f.type) ? Number(raw.replace(",", ".")) : raw;
     }
     try {
       apply(await updateSettings(values));
@@ -119,7 +122,7 @@ function FieldInput({ field: f, value, onChange }: { field: SettingField; value:
       <Label>{f.label}</Label>
       <Input
         type={f.type === "time" ? "time" : f.type === "email" ? "email" : "text"}
-        inputMode={f.type === "percent" || f.type === "int" ? "decimal" : undefined}
+        inputMode={NUMERIC.includes(f.type) ? "decimal" : undefined}
         value={value}
         disabled={!f.editable}
         placeholder={f.default != null ? `Por defecto: ${f.default}` : PLACEHOLDERS[f.type] ?? ""}

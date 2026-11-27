@@ -52,6 +52,7 @@ import {
   listAllOrders,
   listGroomers,
   registerManualPayment,
+  type ManualPaymentMethod,
   reviewOrder,
   type GroomerSummary,
 } from "@/lib/services/orders";
@@ -115,6 +116,15 @@ function BlockState({ block, empty }: { block: Block<unknown>; empty?: string })
 
 const money = (n: number, currency?: string | null) => `${n} ${currency ?? ""}`.trim();
 
+// Cobro manual (C-63, C-64): tarjeta / Yape = cobrado por Culqi fuera de la app (link de pago o panel; paga comisión)
+const MANUAL_METHODS: [ManualPaymentMethod, string][] = [
+  ["transfer", "Transferencia"],
+  ["cash", "Efectivo"],
+  ["card", "Tarjeta (Culqi)"],
+  ["yape", "Yape (Culqi)"],
+  ["other", "Otro"],
+];
+
 // ── Panel ────────────────────────────────────────────────────────────────────
 
 export function OrderDetailSheet({
@@ -144,7 +154,7 @@ export function OrderDetailSheet({
 
   // Cobro hecho fuera de la app (C-63)
   const [payOpen, setPayOpen] = useState(false);
-  const [payMethod, setPayMethod] = useState<"cash" | "transfer" | "other">("transfer");
+  const [payMethod, setPayMethod] = useState<ManualPaymentMethod>("transfer");
   const [payNote, setPayNote] = useState("");
   const [paying, setPaying] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
@@ -284,6 +294,19 @@ export function OrderDetailSheet({
                       <span>Pago {o.payment_status === "failed" ? "fallido" : "pendiente"}. ¿Se cobró fuera de la app?</span>
                       <Button size="sm" variant="outline" className="h-7" onClick={() => { setPayError(null); setPayOpen(true); }}>
                         Registrar cobro manual
+                      </Button>
+                    </div>
+                  )}
+                  {o.payment_status === "paid" && o.payment_registered_at && (
+                    <div className="col-span-2">
+                      <Button size="sm" variant="ghost" className="h-7 px-2 text-xs"
+                        onClick={() => {
+                          setPayError(null);
+                          setPayMethod((o.payment_method as ManualPaymentMethod) ?? "transfer");
+                          setPayNote(o.payment_note ?? "");
+                          setPayOpen(true);
+                        }}>
+                        Corregir cobro manual
                       </Button>
                     </div>
                   )}
@@ -729,10 +752,10 @@ export function OrderDetailSheet({
             </p>
             <div className="space-y-1">
               <p className="text-xs font-medium text-muted-foreground">Cómo se cobró</p>
-              <div className="flex gap-2">
-                {(["cash", "transfer", "other"] as const).map((m) => (
+              <div className="flex flex-wrap gap-2">
+                {MANUAL_METHODS.map(([m, text]) => (
                   <Button key={m} size="sm" variant={payMethod === m ? "default" : "outline"} onClick={() => setPayMethod(m)}>
-                    {label(PAYMENT_METHOD_LABELS, m)}
+                    {text}
                   </Button>
                 ))}
               </div>
@@ -747,6 +770,11 @@ export function OrderDetailSheet({
                 onChange={(e) => setPayNote(e.target.value)}
               />
             </label>
+            {(payMethod === "card" || payMethod === "yape") && (
+              <p className="text-xs text-muted-foreground">
+                Cobrado por Culqi (link de pago o panel): el P&amp;L le descuenta la comisión de Culqi.
+              </p>
+            )}
             {payError && <p className="text-sm text-destructive">{payError}</p>}
             <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={() => setPayOpen(false)} disabled={paying}>Cancelar</Button>

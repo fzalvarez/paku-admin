@@ -93,6 +93,9 @@ export interface MonthlyPnl {
   igv_percent: number;
   fee_card_percent: number | null;
   fee_yape_percent: number | null;
+  /** S/ por cobro (Culqi cobra % + un monto fijo por transacción). */
+  fee_card_fixed: number;
+  fee_yape_fixed: number;
   lines: PnlLine[];
   sales_with_igv: number;
   discounts: number;

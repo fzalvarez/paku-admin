@@ -93,10 +93,13 @@ export async function reviewOrder(orderId: string, approved: boolean, note?: str
   );
 }
 
-/** Cobro hecho fuera de la app (C-63): efectivo, transferencia u otro, con nota. Solo con pago pendiente o fallido. */
+export type ManualPaymentMethod = "cash" | "transfer" | "other" | "card" | "yape";
+
+/** Cobro hecho fuera de la app (C-63, C-64): efectivo, transferencia, otro, o tarjeta / Yape cobrados por Culqi fuera
+ * del flujo (link de pago o panel; pagan comisión). Con pago pendiente o fallido, o para corregir un cobro manual. */
 export async function registerManualPayment(
   orderId: string,
-  method: "cash" | "transfer" | "other",
+  method: ManualPaymentMethod,
   note: string,
 ): Promise<Order> {
   return json(

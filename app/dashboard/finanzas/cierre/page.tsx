@@ -279,7 +279,10 @@ export default function CierrePage() {
                   <p className="flex justify-between"><span>Por cobrar ({data.receivable_orders.length})</span><span className="tabular-nums">{soles(data.receivable)}</span></p>
                   <p className="flex justify-between text-muted-foreground">
                     <span>Comisión tarjeta / Yape</span>
-                    <span>{data.fee_card_percent ?? "—"} % / {data.fee_yape_percent ?? "—"} %</span>
+                    <span>
+                      {data.fee_card_percent ?? "—"} %{data.fee_card_fixed ? ` + ${soles(data.fee_card_fixed)}` : ""} /{" "}
+                      {data.fee_yape_percent ?? "—"} %{data.fee_yape_fixed ? ` + ${soles(data.fee_yape_fixed)}` : ""}
+                    </span>
                   </p>
                 </CardContent>
               </Card>
