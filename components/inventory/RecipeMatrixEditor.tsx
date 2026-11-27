@@ -471,7 +471,11 @@ function AvailabilityView({ config, cells, prices, avail, supplyById, availableO
                 const value = availableOf(id);
                 return (
                   <tr key={id} className="border-b last:border-0">
-                    <td className="px-3 py-2">{supplyById[id]?.name ?? a?.name ?? "Insumo"}</td>
+                    <td className="px-3 py-2">
+                      {supplyById[id]?.name ?? a?.name ?? "Insumo"}
+                      <span className="ml-2 font-mono text-xs text-muted-foreground">{supplyById[id]?.sku ?? a?.sku}</span>
+                      {supplyById[id] && !supplyById[id].is_active && <span className="ml-2 text-xs text-amber-700">(inactivo)</span>}
+                    </td>
                     <td className="px-3 py-2 text-right tabular-nums">{qty(a?.stock ?? 0)} {unit}</td>
                     <td className="px-3 py-2 text-right tabular-nums">
                       {qty(a?.committed ?? 0)} {unit}
