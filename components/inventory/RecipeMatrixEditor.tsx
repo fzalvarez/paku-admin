@@ -143,6 +143,20 @@ export function RecipeMatrixEditor({ config, target, targets, supplies }: Props)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [target.id]);
 
+  // La disponibilidad cambia fuera de esta pantalla (compras en Movimientos, órdenes que se cierran): se vuelve a
+  // pedir al regresar a la pestaña.
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === "visible") getStockAvailability().then(setAvail).catch(() => {});
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, []);
+
   const dirty = signature(draft, config) !== signature(saved, config);
   const invalid = Object.values(draft).some(
     (c) => [c.labor, ...Object.values(c.lines)].some((v) => { const n = num(v); return n != null && (Number.isNaN(n) || n < 0); }),
