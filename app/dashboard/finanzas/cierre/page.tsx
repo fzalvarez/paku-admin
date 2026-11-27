@@ -1,262 +1,471 @@
 "use client";
 
-// Cierre mensual y P&L gerencial (DEMO). Suma lo que muestran Inventario, Pagos y Variable del groomer.
-// El período se elige por meses (desde/hasta) y se compara con los mismos meses inmediatamente anteriores.
+// Cierre mensual / P&L (C-56) con datos reales: ventas sin IGV (de los comprobantes), costo del servicio (insumos,
+// mermas, mano de obra de receta y no utilizada, comisión de la pasarela), margen bruto y utilidad parcial. Cada línea
+// lleva a su detalle (ventas, costeo por servicio, movimientos o groomers) para rastrear el importe hasta la orden o
+// el movimiento. El mes de una venta es el del servicio realizado. Las reglas viven en el backend (feature 0024).
 
-import { Suspense, useState } from "react";
-import Link from "next/link";
-import { CheckCircle2, CircleDashed, Download } from "lucide-react";
-import { DateRangeFilter, useDateRange } from "@/components/dashboard/DateRangeFilter";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Download, Loader2, RefreshCw } from "lucide-react";
 import { PageHeader } from "@/components/dashboard/PageHeader";
+import { OrderDetailSheet } from "@/components/orders/OrderDetailSheet";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { downloadCsv } from "@/lib/csv";
+import { PAYMENT_METHOD_LABELS } from "@/lib/labels";
+import { getMonthlyPnl, type LineStatus, type MonthlyPnl, type PnlLine } from "@/lib/services/finance";
 import { cn } from "@/lib/utils";
-import { CENTROS, DEPRECIACION, GASTOS_OCTUBRE, MESES_DEMO, downloadCsv, pnlMes, sumarPnl, type Pnl } from "@/lib/mock/finanzas";
-import { soles } from "@/lib/mock/inventario";
-import { ORDENES } from "@/lib/mock/ordenes";
 
-type Linea = { key: keyof Pnl; label: string; signo?: "-"; total?: boolean; fuente?: { href: string; label: string } };
-const LINEAS: Linea[] = [
-  { key: "ventasBrutas", label: "Ventas brutas" },
-  { key: "descuentos", label: "Descuentos", signo: "-" },
-  { key: "devoluciones", label: "Devoluciones", signo: "-", fuente: { href: "/dashboard/finanzas/pagos", label: "Pagos" } },
-  { key: "ventasNetas", label: "Ventas netas", total: true },
-  { key: "insumos", label: "Insumos consumidos", signo: "-", fuente: { href: "/dashboard/inventario", label: "Inventario" } },
-  { key: "variableGroomer", label: "Variable groomer", signo: "-", fuente: { href: "/dashboard/finanzas/variable-groomer", label: "Variable" } },
-  { key: "comision", label: "Comisión pasarela", signo: "-", fuente: { href: "/dashboard/finanzas/pagos", label: "Pagos" } },
-  { key: "otrosDirectos", label: "Otros costos directos (combustible, traslado)", signo: "-" },
-  { key: "margenContribucion", label: "Margen de contribución", total: true },
-  { key: "gastosOperativos", label: "Gastos operativos", signo: "-" },
-  { key: "ebitda", label: "EBITDA gerencial", total: true },
-  { key: "depreciacion", label: "Depreciación gerencial", signo: "-" },
-  { key: "resultado", label: "Resultado operativo", total: true },
+type Detail = "sales" | "costs" | "movements" | "groomers" | "cancelled";
+
+const DETAILS: { key: Detail; label: string }[] = [
+  { key: "sales", label: "Ventas" },
+  { key: "costs", label: "Costeo por servicio" },
+  { key: "movements", label: "Movimientos de inventario" },
+  { key: "groomers", label: "Groomers" },
+  { key: "cancelled", label: "Pagadas y canceladas" },
 ];
 
-const MESES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
-const MES_EN_CURSO = "2026-10"; // la demo está al 20 de octubre
+// Línea → detalle que la explica (y filtro de movimientos)
+const LINE_DETAIL: Record<string, { detail: Detail; movement?: "consumption" | "shrinkage" }> = {
+  net_sales: { detail: "sales" },
+  payment_fees: { detail: "sales" },
+  supplies: { detail: "movements", movement: "consumption" },
+  shrinkage: { detail: "movements", movement: "shrinkage" },
+  labor: { detail: "costs" },
+  unabsorbed_labor: { detail: "groomers" },
+};
 
-const shiftMes = (ym: string, n: number) => {
-  const [y, m] = ym.split("-").map(Number);
-  const d = new Date(Date.UTC(y, m - 1 + n, 1));
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+const STATUS: Record<LineStatus, { label: string; cls: string }> = {
+  real: { label: "Real", cls: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300" },
+  estimated: { label: "Estimado", cls: "bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300" },
+  partial: { label: "Parcial", cls: "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300" },
+  not_configured: { label: "No configurado", cls: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300" },
 };
-const mesesEntre = (desde: string, hasta: string) => {
-  const out: string[] = [];
-  for (let m = desde; m <= hasta && out.length < 36; m = shiftMes(m, 1)) out.push(m);
-  return out;
-};
-const mesLabel = (ym: string, corto = false) => {
-  const nombre = MESES[Number(ym.slice(5, 7)) - 1];
-  return `${corto ? nombre.slice(0, 3) + "." : nombre} ${ym.slice(0, 4)}${ym === MES_EN_CURSO ? " (al 20)" : ""}`;
-};
-const periodoLabel = (meses: string[], corto = false) =>
-  meses.length === 1 ? mesLabel(meses[0], corto) : `${mesLabel(meses[0], true)} – ${mesLabel(meses[meses.length - 1], true)}`;
 
-export default function CierrePage() {
-  // Next 16: useSearchParams en una página prerenderizada exige un Suspense alrededor.
+const MOVEMENT_LABELS: Record<string, string> = { consumption: "Consumo", waste: "Merma", adjustment: "Ajuste" };
+const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
+  "noviembre", "diciembre"];
+
+const soles = (n: number | null | undefined) =>
+  n === null || n === undefined
+    ? "—"
+    : `S/ ${n.toLocaleString("es-PE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const day = (ymd: string) => `${ymd.slice(8, 10)}/${ymd.slice(5, 7)}`;
+const mins = (n: number | null) => (n === null ? "—" : `${Math.round(n)} min`);
+const short = (id: string) => id.slice(0, 8);
+const monthLabel = (ym: string) => `${MESES[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
+
+function currentMonth() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function StatusBadge({ status }: { status: LineStatus }) {
+  const s = STATUS[status];
+  return <span className={cn("inline-flex rounded px-1.5 py-0.5 text-xs font-medium", s.cls)}>{s.label}</span>;
+}
+
+function OrderLink({ id, onOpen }: { id: string; onOpen: (id: string) => void }) {
   return (
-    <Suspense fallback={<p className="text-muted-foreground">Cargando cierre...</p>}>
-      <Cierre />
-    </Suspense>
+    <button type="button" className="font-mono text-xs text-primary underline-offset-2 hover:underline" onClick={() => onOpen(id)}>
+      {short(id)}
+    </button>
   );
 }
 
-function Cierre() {
-  const [cc, setCc] = useState("");
-  const range = useDateRange({ month: true, defaults: { desde: MES_EN_CURSO, hasta: MES_EN_CURSO } });
-  const desde = range.desde || MESES_DEMO[0];
-  const hasta = range.hasta || MESES_DEMO[MESES_DEMO.length - 1];
-  const meses = desde <= hasta ? mesesEntre(desde, hasta) : [];
-  const anteriores = meses.map((m) => shiftMes(m, -meses.length));
+export default function CierrePage() {
+  const [month, setMonth] = useState(currentMonth);
+  const [data, setData] = useState<MonthlyPnl | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [detail, setDetail] = useState<Detail>("sales");
+  const [movementFilter, setMovementFilter] = useState<"all" | "consumption" | "shrinkage">("all");
+  const [orderId, setOrderId] = useState<string | null>(null);
 
-  const actuales = meses.map((m) => pnlMes(m, cc)).filter((p): p is Pnl => !!p);
-  const previos = anteriores.map((m) => pnlMes(m, cc));
-  const oct = actuales.length ? sumarPnl(actuales) : null;
-  // Solo se compara si la demo tiene todos los meses del período anterior.
-  const sep = previos.length && previos.every(Boolean) ? sumarPnl(previos as Pnl[]) : null;
-  const incluyeEnCurso = meses.includes(MES_EN_CURSO);
-  const periodo = meses.length ? periodoLabel(meses) : "—";
-  const periodoAnt = anteriores.length ? periodoLabel(anteriores) : "—";
-  const conDif = ORDENES.filter((o) => o.conciliacion === "diferencia").length;
-  const porLiquidar = ORDENES.filter((o) => o.conciliacion === "pendiente").length;
+  const load = useCallback(async () => {
+    if (!/^\d{4}-\d{2}$/.test(month)) return;
+    setLoading(true);
+    setError("");
+    try {
+      setData(await getMonthlyPnl(month));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "No se pudo cargar el P&L.");
+    } finally {
+      setLoading(false);
+    }
+  }, [month]);
 
-  const checklist: { label: string; ok: boolean; nota: string }[] = [
-    { label: "Órdenes del mes cerradas / anulaciones revisadas", ok: true, nota: `${ORDENES.length} órdenes, 1 devolución` },
-    { label: "Pagos conciliados con pasarela / banco", ok: false, nota: `${conDif} con diferencia · ${porLiquidar} por liquidar` },
-    { label: "Compras y gastos del mes cargados", ok: true, nota: `${GASTOS_OCTUBRE.length} comprobantes` },
-    { label: "Inventario físico vs. teórico conciliado", ok: true, nota: "Ajuste INS-003 registrado" },
-    { label: "Mermas / ajustes aprobados", ok: false, nota: "Merma INS-006 pendiente de aprobación" },
-    { label: "Variable groomer validado", ok: false, nota: "En simulación hasta fin de mes" },
-    { label: "Mantenimientos y gastos extraordinarios cargados", ok: true, nota: "Sin extraordinarios" },
-    { label: "Exportación contable entregada al contador", ok: false, nota: "Se genera al cerrar el mes" },
-  ];
+  useEffect(() => {
+    load();
+  }, [load]);
 
-  const exportar = () =>
-    oct &&
-    downloadCsv(`pyl-${desde}-a-${hasta}${cc ? "-" + cc : ""}.csv`, [
-      ["concepto", `${desde}_a_${hasta}`, sep ? `${anteriores[0]}_a_${anteriores[anteriores.length - 1]}` : "periodo_anterior", "variacion_soles", "variacion_pct"],
-      ...LINEAS.map((l) => {
-        const a = oct[l.key], b = sep?.[l.key];
-        return [l.label, a.toFixed(2), b != null ? b.toFixed(2) : "", b != null ? (a - b).toFixed(2) : "", b ? (((a - b) / Math.abs(b)) * 100).toFixed(1) : ""];
-      }),
-    ]);
+  const costByOrder = useMemo(() => new Map((data?.costs ?? []).map((c) => [c.order_id, c])), [data]);
+  const saleByOrder = useMemo(() => new Map((data?.sales ?? []).map((s) => [s.order_id, s])), [data]);
+  const groomerName = useMemo(() => new Map((data?.groomers ?? []).map((g) => [g.groomer_id, g.name])), [data]);
+  const movements = (data?.movements ?? []).filter((m) =>
+    movementFilter === "all" ? true
+      : movementFilter === "consumption" ? m.type === "consumption"
+        : m.type === "waste" || (m.type === "adjustment" && m.quantity < 0));
+
+  function openLine(line: PnlLine) {
+    const target = LINE_DETAIL[line.key];
+    if (!target) return;
+    setDetail(target.detail);
+    setMovementFilter(target.movement ?? "all");
+    document.getElementById("pnl-detalle")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function exportCsv() {
+    if (!data) return;
+    const rows: (string | number)[][] = [["Línea", "Importe (S/)", "Estado", "Nota"]];
+    for (const l of data.lines) rows.push([l.label, l.amount ?? "", STATUS[l.status].label, l.note ?? ""]);
+    rows.push([], ["Orden", "Tipo", "Día", "Cliente", "Total con IGV", "Venta sin IGV", "Origen", "Comprobante",
+      "Comisión", "Insumos", "Min. receta", "Mano de obra receta", "Min. reales", "Mano de obra real"]);
+    for (const s of data.sales) {
+      const c = costByOrder.get(s.order_id);
+      rows.push([s.order_id, s.kind === "service" ? "Servicio" : "Ajuste", s.day, s.customer ?? "", s.total, s.net,
+        s.net_source === "document" ? "Comprobante" : "Estimada", s.document ?? "", s.fee, c?.supplies ?? "",
+        c?.labor_minutes ?? "", c?.labor_cost ?? "", c?.real_minutes ?? "", c?.real_cost ?? ""]);
+    }
+    rows.push([], ["Movimiento", "Día", "Tipo", "Insumo", "Cantidad", "Costo unitario", "Costo", "Orden"]);
+    for (const m of data.movements) {
+      rows.push([m.code, m.day, MOVEMENT_LABELS[m.type], m.supply, m.quantity, m.unit_cost, m.cost, m.order_id ?? ""]);
+    }
+    downloadCsv(`pnl-${data.period.month}.csv`, rows);
+  }
+
+  const lc = data?.labor_comparison;
 
   return (
     <div className="space-y-4">
       <PageHeader
-        title="Cierre mensual y P&L"
-        description={`${periodo} frente a ${periodoAnt}. P&L gerencial, no contable. Datos de demo: septiembre (mes piloto, cerrado) y octubre (al 20).`}
+        title="Cierre mensual / P&L"
+        description="Resultado del mes con datos registrados. La venta y sus costos van al mes en que se realizó el servicio."
         action={
           <>
-            <select className="h-9 rounded-md border bg-background px-2 text-sm" value={cc} onChange={(e) => setCc(e.target.value)}>
-              <option value="">Todos los centros de costo</option>
-              {CENTROS.map((c) => <option key={c.code} value={c.code}>{c.code} · {c.name}</option>)}
-            </select>
-            <Button variant="outline" onClick={exportar} disabled={!oct}><Download className="size-4" /> Exportar CSV</Button>
+            <Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="w-44" />
+            <Button variant="outline" onClick={load} disabled={loading}><RefreshCw className="size-4" /> Actualizar</Button>
+            <Button variant="outline" onClick={exportCsv} disabled={!data}><Download className="size-4" /> CSV</Button>
           </>
         }
-        className="mb-0"
       />
 
-      <Card>
-        <CardContent className="flex flex-wrap items-end gap-3 pt-4">
-          <DateRangeFilter range={range} month />
-          <p className="text-xs text-muted-foreground">
-            Por meses: gastos y depreciación son mensuales. Se compara con el período anterior de la misma duración.
+      {loading && !data ? (
+        <p className="flex items-center gap-2 py-8 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Cargando…</p>
+      ) : error ? (
+        <p className="py-8 text-sm text-red-600">{error}</p>
+      ) : data ? (
+        <>
+          <p className="text-sm text-muted-foreground">
+            <span className="font-medium capitalize text-foreground">{monthLabel(data.period.month)}</span>
+            {data.period.is_open
+              ? ` · Mes abierto: datos al ${day(data.period.cut)} (${data.period.days_elapsed} de ${data.period.days_in_month} días). Lo que se registre después aún puede cambiarlo.`
+              : " · Mes completo. Las correcciones posteriores (inventario, costo del groomer) aún pueden cambiarlo."}
           </p>
-        </CardContent>
-      </Card>
 
-      {!oct ? (
-        <Card>
-          <CardContent className="py-10 text-center text-sm text-muted-foreground">
-            Sin datos para ese período. La demo tiene septiembre y octubre de 2026.
-          </CardContent>
-        </Card>
-      ) : (
-      <>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Kpi label="Ventas netas" value={oct.ventasNetas} prev={sep?.ventasNetas} prevLabel={periodoAnt} />
-        <Kpi label="Margen de contribución" value={oct.margenContribucion} prev={sep?.margenContribucion} prevLabel={periodoAnt} pctOf={oct.ventasNetas} />
-        <Kpi label="EBITDA gerencial" value={oct.ebitda} prev={sep?.ebitda} prevLabel={periodoAnt} />
-        <Kpi label="Servicios realizados" value={oct.servicios} prev={sep?.servicios} prevLabel={periodoAnt} count />
-      </div>
-
-      <div className={cn("grid gap-4", incluyeEnCurso && "xl:grid-cols-[1fr_380px]")}>
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">P&L gerencial {cc && <span className="font-mono text-sm text-muted-foreground">· {cc}</span>}</CardTitle>
-          </CardHeader>
-          <CardContent className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Concepto</TableHead>
-                  <TableHead className="text-right whitespace-nowrap">{periodoLabel(meses, true)}</TableHead>
-                  <TableHead className="text-right whitespace-nowrap">{periodoLabel(anteriores, true)}</TableHead>
-                  <TableHead className="text-right">Var. S/</TableHead>
-                  <TableHead className="text-right">Var. %</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {LINEAS.map((l) => {
-                  const a = oct[l.key], b = sep?.[l.key], d = b != null ? a - b : null;
-                  return (
-                    <TableRow key={l.key} className={cn(l.total && "bg-muted/40 font-semibold")}>
-                      <TableCell>
-                        {l.signo ? "(−) " : ""}{l.label}
-                        {l.fuente && (
-                          <Link href={l.fuente.href} className="ml-2 text-xs font-normal text-primary hover:underline">
-                            ver {l.fuente.label}
-                          </Link>
-                        )}
-                      </TableCell>
-                      <TableCell className={cn("text-right tabular-nums", a < 0 && "text-red-600 dark:text-red-400")}>{soles(a)}</TableCell>
-                      <TableCell className="text-right tabular-nums text-muted-foreground">{b != null ? soles(b) : "—"}</TableCell>
-                      <TableCell className="text-right tabular-nums">{d != null ? soles(d) : "—"}</TableCell>
-                      <TableCell className="text-right tabular-nums text-muted-foreground">{b && d != null ? `${((d / Math.abs(b)) * 100).toFixed(1)} %` : "—"}</TableCell>
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+            <Card>
+              <CardHeader><CardTitle>Estado de resultados</CardTitle></CardHeader>
+              <CardContent className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Concepto</TableHead>
+                      <TableHead className="text-right">Importe</TableHead>
+                      <TableHead>Estado</TableHead>
                     </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-            <p className="pt-3 text-xs text-muted-foreground">
-              {!sep && "Sin datos del período anterior para comparar. "}
-              {incluyeEnCurso && "Octubre está en curso (al día 20); al cerrar el mes las cifras se congelan y los cambios posteriores quedan como ajustes."}
-            </p>
-          </CardContent>
-        </Card>
+                  </TableHeader>
+                  <TableBody>
+                    {data.lines.map((l) => {
+                      const total = l.section === "margin" || l.section === "result" || l.key === "net_sales";
+                      const sign = l.section === "cost" || l.section === "expense" ? "− " : "";
+                      const clickable = !!LINE_DETAIL[l.key];
+                      return (
+                        <TableRow key={l.key} className={cn(total && "bg-muted/40")}>
+                          <TableCell className={cn(l.section === "cost" || l.section === "expense" ? "pl-6" : "", total && "font-semibold")}>
+                            {clickable ? (
+                              <button type="button" className="text-left underline-offset-2 hover:underline" onClick={() => openLine(l)}>
+                                {l.label}
+                              </button>
+                            ) : l.label}
+                            {l.note && <span className="block text-xs font-normal text-muted-foreground">{l.note}</span>}
+                          </TableCell>
+                          <TableCell className={cn("text-right tabular-nums", total && "font-semibold",
+                            l.amount !== null && l.amount < 0 && "text-red-600")}>
+                            {l.amount === null ? "—" : `${sign}${soles(l.amount)}`}
+                          </TableCell>
+                          <TableCell><StatusBadge status={l.status} /></TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
 
-        {incluyeEnCurso && (
-        <div className="space-y-4">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">Checklist de cierre · octubre 2026</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-2.5">
-              {checklist.map((c) => (
-                <div key={c.label} className="flex gap-2.5 text-sm">
-                  {c.ok ? (
-                    <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <div className="space-y-4">
+              <Card>
+                <CardHeader><CardTitle className="text-base">Ventas del mes</CardTitle></CardHeader>
+                <CardContent className="space-y-1 text-sm">
+                  <p className="flex justify-between"><span>Con IGV ({data.igv_percent} %)</span><span className="tabular-nums">{soles(data.sales_with_igv)}</span></p>
+                  <p className="flex justify-between"><span>Descuentos (ya restados)</span><span className="tabular-nums">{soles(data.discounts)}</span></p>
+                  <p className="flex justify-between"><span>Por cobrar ({data.receivable_orders.length})</span><span className="tabular-nums">{soles(data.receivable)}</span></p>
+                  <p className="flex justify-between text-muted-foreground">
+                    <span>Comisión tarjeta / Yape</span>
+                    <span>{data.fee_card_percent ?? "—"} % / {data.fee_yape_percent ?? "—"} %</span>
+                  </p>
+                </CardContent>
+              </Card>
+              <Card>
+                <CardHeader><CardTitle className="text-base">Tiempo real vs receta</CardTitle></CardHeader>
+                <CardContent className="space-y-1 text-sm">
+                  {lc && lc.services > 0 ? (
+                    <>
+                      <p className="text-xs text-muted-foreground">{lc.services} servicios con llegada y fin registrados</p>
+                      <p className="flex justify-between"><span>Receta</span><span className="tabular-nums">{mins(lc.recipe_minutes)} · {soles(lc.recipe_cost)}</span></p>
+                      <p className="flex justify-between"><span>Real</span><span className="tabular-nums">{mins(lc.real_minutes)} · {soles(lc.real_cost)}</span></p>
+                      <p className={cn("flex justify-between font-medium", lc.variation > 0 ? "text-red-600" : "text-emerald-700 dark:text-emerald-400")}>
+                        <span>{lc.variation > 0 ? "Costo de más" : "Ahorro"}</span>
+                        <span className="tabular-nums">{soles(Math.abs(lc.variation))}</span>
+                      </p>
+                      <p className="text-xs text-muted-foreground">Informativo: el P&L usa la receta. Sirve para ajustar los minutos.</p>
+                    </>
                   ) : (
-                    <CircleDashed className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                    <p className="text-muted-foreground">Sin servicios con receta y tiempos registrados.</p>
                   )}
-                  <div>
-                    <p className={cn(!c.ok && "font-medium")}>{c.label}</p>
-                    <p className="text-xs text-muted-foreground">{c.nota}</p>
-                  </div>
-                </div>
-              ))}
-              <p className="pt-1 text-xs text-muted-foreground">
-                {checklist.filter((c) => c.ok).length} de {checklist.length} completos
-              </p>
-            </CardContent>
-          </Card>
+                </CardContent>
+              </Card>
+              <Card>
+                <CardHeader><CardTitle className="text-base">Fuera del resultado</CardTitle></CardHeader>
+                <CardContent className="space-y-1 text-sm">
+                  <p className="flex justify-between">
+                    <span>Pagadas y canceladas ({data.cancelled_paid.length})</span>
+                    <span className="tabular-nums">{soles(data.cancelled_paid.reduce((a, c) => a + c.total, 0))}</span>
+                  </p>
+                  <p className="text-xs text-muted-foreground">Pendientes de reprogramar o reembolsar: no son venta.</p>
+                  <p className="flex justify-between">
+                    <span>Ajustes de entrada de inventario</span>
+                    <span className="tabular-nums">{soles(data.entry_adjustments)}</span>
+                  </p>
+                  <p className="text-xs text-muted-foreground">Sobrantes en el conteo: se informan y no restan del costo.</p>
+                </CardContent>
+              </Card>
+            </div>
+          </div>
 
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">Gastos operativos y depreciación · octubre</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-1.5 text-sm">
-              {[...GASTOS_OCTUBRE.map((g) => ({ cc: g.cc, label: g.concepto, monto: g.monto })),
-                ...DEPRECIACION.map((d) => ({ cc: d.cc, label: `Depreciación ${d.activo}`, monto: d.monto }))]
-                .filter((g) => !cc || g.cc === cc)
-                .map((g) => (
-                  <div key={g.label} className="flex justify-between gap-3">
-                    <span>
-                      <span className="font-mono text-[10px] text-muted-foreground">{g.cc}</span> {g.label}
-                    </span>
-                    <span className="tabular-nums">{soles(g.monto)}</span>
-                  </div>
+          <Card id="pnl-detalle">
+            <CardHeader className="space-y-3">
+              <CardTitle>Detalle</CardTitle>
+              <div className="flex flex-wrap gap-2">
+                {DETAILS.map((d) => (
+                  <Button key={d.key} size="sm" variant={detail === d.key ? "default" : "outline"}
+                    onClick={() => { setDetail(d.key); setMovementFilter("all"); }}>
+                    {d.label}
+                  </Button>
                 ))}
+              </div>
+            </CardHeader>
+            <CardContent className="overflow-x-auto">
+              {detail === "sales" && (
+                data.sales.length === 0 ? <p className="text-sm text-muted-foreground">Sin servicios realizados en el mes.</p> : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Orden</TableHead>
+                        <TableHead>Día</TableHead>
+                        <TableHead>Cliente</TableHead>
+                        <TableHead>Pago</TableHead>
+                        <TableHead className="text-right">Con IGV</TableHead>
+                        <TableHead className="text-right">Sin IGV</TableHead>
+                        <TableHead>Comprobante</TableHead>
+                        <TableHead className="text-right">Comisión</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {data.sales.map((s) => (
+                        <TableRow key={s.order_id}>
+                          <TableCell>
+                            <OrderLink id={s.order_id} onOpen={setOrderId} />
+                            <span className="block text-xs text-muted-foreground">{s.kind === "adjustment" ? "Ajuste por peso" : "Servicio"}</span>
+                          </TableCell>
+                          <TableCell>{day(s.day)}</TableCell>
+                          <TableCell>
+                            {s.customer ?? "—"}
+                            {s.pets && <span className="block text-xs text-muted-foreground">{s.pets}</span>}
+                          </TableCell>
+                          <TableCell className="text-xs">
+                            {s.paid ? (s.payment_method ? PAYMENT_METHOD_LABELS[s.payment_method] ?? s.payment_method : "Pagado")
+                              : <span className="font-medium text-amber-700 dark:text-amber-400">Por cobrar</span>}
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums">{soles(s.total)}</TableCell>
+                          <TableCell className="text-right tabular-nums">{soles(s.net)}</TableCell>
+                          <TableCell className="text-xs">
+                            {s.document ?? <span className="text-amber-700 dark:text-amber-400">Pendiente (estimada)</span>}
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums">{s.fee ? soles(s.fee) : "—"}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )
+              )}
+
+              {detail === "costs" && (
+                data.costs.length === 0 ? <p className="text-sm text-muted-foreground">Sin servicios realizados en el mes.</p> : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Orden</TableHead>
+                        <TableHead>Groomer</TableHead>
+                        <TableHead>Receta</TableHead>
+                        <TableHead className="text-right">Insumos</TableHead>
+                        <TableHead className="text-right">Receta</TableHead>
+                        <TableHead className="text-right">Mano de obra</TableHead>
+                        <TableHead className="text-right">Real</TableHead>
+                        <TableHead className="text-right">Mano de obra real</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {data.costs.map((c) => (
+                        <TableRow key={c.order_id}>
+                          <TableCell>
+                            <OrderLink id={c.order_id} onOpen={setOrderId} />
+                            <span className="block text-xs text-muted-foreground">{saleByOrder.get(c.order_id)?.customer ?? ""}</span>
+                          </TableCell>
+                          <TableCell className="text-xs">
+                            {c.groomer_id ? groomerName.get(c.groomer_id) ?? short(c.groomer_id) : "—"}
+                            {c.labor_rate !== null && (
+                              <span className="block text-muted-foreground">
+                                {soles(c.labor_rate)}/h{c.labor_rate_source === "reference" ? " (referencia)" : ""}
+                              </span>
+                            )}
+                          </TableCell>
+                          <TableCell className="text-xs">
+                            {c.recipes.join(", ") || "—"}
+                            {c.missing.length > 0 && <span className="block text-amber-700 dark:text-amber-400">Sin receta: {c.missing.join(", ")}</span>}
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums">{soles(c.supplies)}</TableCell>
+                          <TableCell className="text-right tabular-nums">{mins(c.labor_minutes)}</TableCell>
+                          <TableCell className="text-right tabular-nums">{soles(c.labor_cost)}</TableCell>
+                          <TableCell className="text-right tabular-nums">{mins(c.real_minutes)}</TableCell>
+                          <TableCell className="text-right tabular-nums">{soles(c.real_cost)}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )
+              )}
+
+              {detail === "movements" && (
+                <>
+                  <div className="mb-3 flex flex-wrap gap-2">
+                    {([["all", "Todos"], ["consumption", "Consumos"], ["shrinkage", "Mermas y ajustes de salida"]] as const).map(([k, label]) => (
+                      <Button key={k} size="sm" variant={movementFilter === k ? "secondary" : "ghost"} onClick={() => setMovementFilter(k)}>
+                        {label}
+                      </Button>
+                    ))}
+                  </div>
+                  {movements.length === 0 ? <p className="text-sm text-muted-foreground">Sin movimientos.</p> : (
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Movimiento</TableHead>
+                          <TableHead>Día</TableHead>
+                          <TableHead>Tipo</TableHead>
+                          <TableHead>Insumo</TableHead>
+                          <TableHead className="text-right">Cantidad</TableHead>
+                          <TableHead className="text-right">Costo</TableHead>
+                          <TableHead>Orden</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {movements.map((m) => (
+                          <TableRow key={m.id}>
+                            <TableCell className="font-mono text-xs">
+                              {m.code}
+                              <span className="block font-sans text-muted-foreground">{m.reason}</span>
+                            </TableCell>
+                            <TableCell>{day(m.day)}</TableCell>
+                            <TableCell>{MOVEMENT_LABELS[m.type]}{m.type === "adjustment" && (m.quantity < 0 ? " (salida)" : " (entrada)")}</TableCell>
+                            <TableCell>{m.supply}</TableCell>
+                            <TableCell className="text-right tabular-nums">{m.quantity.toLocaleString("es-PE")}</TableCell>
+                            <TableCell className="text-right tabular-nums">{soles(m.cost)}</TableCell>
+                            <TableCell>{m.order_id ? <OrderLink id={m.order_id} onOpen={setOrderId} /> : "—"}</TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  )}
+                </>
+              )}
+
+              {detail === "groomers" && (
+                data.groomers.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">Sin costo del groomer registrado para este mes (Groomers → Costo).</p>
+                ) : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Groomer</TableHead>
+                        <TableHead className="text-right">Servicios</TableHead>
+                        <TableHead className="text-right">Costo del mes</TableHead>
+                        <TableHead className="text-right">Asignado a servicios</TableHead>
+                        <TableHead className="text-right">No utilizado</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {data.groomers.map((g) => (
+                        <TableRow key={g.groomer_id}>
+                          <TableCell>{g.name}</TableCell>
+                          <TableCell className="text-right tabular-nums">{g.services}</TableCell>
+                          <TableCell className="text-right tabular-nums">
+                            {soles(g.monthly_cost)}
+                            {g.monthly_cost !== g.full_monthly_cost && (
+                              <span className="block text-xs text-muted-foreground">de {soles(g.full_monthly_cost)} (prorrateado)</span>
+                            )}
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums">{soles(g.assigned)}</TableCell>
+                          <TableCell className={cn("text-right tabular-nums", g.unabsorbed < 0 && "text-red-600")}>{soles(g.unabsorbed)}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )
+              )}
+
+              {detail === "cancelled" && (
+                data.cancelled_paid.length === 0 ? <p className="text-sm text-muted-foreground">Sin órdenes pagadas y canceladas en el mes.</p> : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Orden</TableHead>
+                        <TableHead>Cancelada</TableHead>
+                        <TableHead>Cliente</TableHead>
+                        <TableHead className="text-right">Cobrado</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {data.cancelled_paid.map((c) => (
+                        <TableRow key={c.order_id}>
+                          <TableCell><OrderLink id={c.order_id} onOpen={setOrderId} /></TableCell>
+                          <TableCell>{day(c.day)}</TableCell>
+                          <TableCell>{c.customer ?? "—"}</TableCell>
+                          <TableCell className="text-right tabular-nums">{soles(c.total)}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )
+              )}
             </CardContent>
           </Card>
-        </div>
-        )}
-      </div>
-      </>
-      )}
-    </div>
-  );
-}
+        </>
+      ) : null}
 
-function Kpi({
-  label, value, prev, prevLabel, pctOf, count,
-}: { label: string; value: number; prev?: number; prevLabel: string; pctOf?: number; count?: boolean }) {
-  const d = prev ? ((value - prev) / Math.abs(prev)) * 100 : null;
-  return (
-    <Card>
-      <CardContent className="pt-4">
-        <p className="text-xs text-muted-foreground">{label}</p>
-        <p className={cn("text-xl font-semibold tabular-nums", value < 0 && "text-red-600 dark:text-red-400")}>
-          {count ? value : soles(value)}
-        </p>
-        <p className="text-xs text-muted-foreground">
-          {pctOf ? `${((value / pctOf) * 100).toFixed(1)} % de ventas · ` : ""}
-          {d != null ? `${d >= 0 ? "+" : ""}${d.toFixed(1)} % vs. ${prevLabel}` : "sin comparación"}
-        </p>
-      </CardContent>
-    </Card>
+      <OrderDetailSheet orderId={orderId} onClose={() => setOrderId(null)} onChanged={load} />
+    </div>
   );
 }

@@ -138,7 +138,7 @@ así que se filtra en el front, como ya hacía Órdenes. Componente común
 |---|---|
 | Inventario · Insumos | Solo las tarjetas de consumo (sin fechas: octubre). El stock es al día de hoy |
 | Inventario · Movimientos | Fecha del movimiento |
-| Finanzas · Cierre | **Por meses** (`YYYY-MM`, por defecto octubre); compara con el período anterior de igual duración. Checklist y gastos solo si el período incluye octubre |
+| Finanzas · Cierre (real, C-56) | Un mes (`YYYY-MM`, el en curso por defecto); la venta y sus costos van al mes del servicio realizado |
 | Finanzas · Pagos | Fecha de la orden (tarjetas y tabla) |
 | Finanzas · Variable groomer | Órdenes del período |
 | CRM · Campañas | Campañas vigentes en algún día del período |
@@ -176,10 +176,12 @@ Detalle en `paku-backend/docs/cambios-api-para-front.md`. Nada de esto está des
 | Inventario · Insumos y Recetas (2026-11-09, C-49) | C-49 | **Real**: código del producto del proveedor. En Recetas cada celda dice «Costo», «Insumos … · N min groomer (mano de obra)» y «Margen … de S/ … sin IGV», con leyenda de cómo leerla; el margen es precio sin IGV (÷ 1,18) − costo. Solo en Recetas |
 | Inventario · Movimientos y Recetas (2026-11-09, C-50) | C-50 | **Real**: compra con la cantidad real (100 L) y el total pagado; «Editar» en movimientos manuales con motivo y «ver cambios» (historial antes → después). Recetas: % de costo y de margen sobre el precio sin IGV, textos más cortos y la vista usa todo el ancho (`data-wide` en el layout). Necesita la migración `8f9a0b1c2d3e` |
 | Configuración · Integraciones · Intifact (2026-11-26) | C-55 `/admin/integrations/intifact*` | **Real**: API key y secreto del webhook enmascarados (vacíos = se conservan), RUC emisor, ambiente (prueba / producción según la key), momento de emisión (al realizarse el servicio, por defecto, o al confirmarse el pago), emisión automática de boletas en ese momento, correo al cliente y «Probar conexión» (lista las empresas de la cuenta, no emite). Muestra la ruta del webhook a registrar en el portal. Necesita las migraciones `0b1c2d3e4f5a` y `1c2d3e4f5a6b` |
+| Finanzas · Cierre mensual / P&L (2026-11-26) | C-56 `/admin/finance/pnl` | **Real** (sin «Demo»): elige el mes; estado de resultados con ventas sin IGV (de la boleta o estimadas si falta), insumos, mermas y ajustes de salida, mano de obra de receta y no utilizada, comisión de la pasarela, margen bruto y utilidad parcial; cada línea con su estado (real, estimado, parcial, no configurado) y enlace a su detalle (ventas, costeo por servicio con la versión de receta, movimientos, groomers, pagadas y canceladas) y a la ficha de la orden. Tiempo real vs receta, por cobrar y CSV. Las comisiones de tarjeta y Yape se ingresan en Parámetros generales → Finanzas. Pagos y conciliación y Variable groomer siguen como maqueta |
 | Facturación electrónica (2026-11-26) | C-55 `/admin/invoicing/*` | **Real**: Por emitir (órdenes pagadas sin comprobante y listas según el momento de emisión, con el cliente sugerido y los intentos rechazados) con «Pre-emisión» por orden y «Emitir seleccionadas» (varias boletas juntas, hasta 50, con resumen y resultado por orden). Diálogo de emisión: datos del cliente con autocompletar, vista previa calculada por Intifact y emisión. Comprobantes (registro con filtros; detalle con líneas, PDF A4 / ticket, XML, CDR, actualizar estado y anular hasta 7 días). Clientes (usuarios con documento y empresas con RUC, con historial; alta y edición de empresas). Series (una activa por tipo, correlativo inicial). Reportes contables por mes (resumen de totales y de facturas en Excel, PDF en ZIP, registro de ventas PLE 14.1). En el detalle de la orden, bloque «Comprobante electrónico» |
 
 - Los avisos de demo de CRM y Configuración salen según la marca `demo` de `nav-config.ts` (una sola fuente).
-  Siguen demo: Recordatorios, Integraciones CRM, Roles y permisos y Finanzas.
+  Siguen demo: Recordatorios, Integraciones CRM, Roles y permisos, Finanzas · Pagos y Finanzas · Variable groomer
+  (el aviso de Finanzas sale igual, por la marca del menú).
 - Enlaces desde vistas demo a la ficha de un cliente de ejemplo muestran "cliente de ejemplo" (no es un UUID).
 - `downloadCsv` pasó a `lib/csv.ts` (las vistas demo lo siguen importando de `lib/mock/finanzas`).
 
