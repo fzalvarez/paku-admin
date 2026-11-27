@@ -245,6 +245,8 @@ export function RecipeMatrixEditor({ config, target, targets, supplies }: Props)
   const available = supplies.filter((s) => s.is_active && !layers.includes(s.id));
   const groups = Array.from(new Set(targets.map((t) => t.group)));
   const layerSupply = layer !== LABOR && layer !== COST && layer !== AVAIL ? supplyById[layer] : null;
+  // Insumos desactivados que la receta sigue usando: se siguen descontando al terminar el servicio (C-60)
+  const inactiveInRecipe = layers.filter((id) => supplyById[id] && !supplyById[id].is_active);
 
   return (
     <div className="space-y-4">
@@ -256,6 +258,15 @@ export function RecipeMatrixEditor({ config, target, targets, supplies }: Props)
           <span className="text-amber-700">· sin costo de groomer registrado: la mano de obra no se costea (ver Groomers)</span>
         )}
       </div>
+
+      {inactiveInRecipe.length > 0 && (
+        <Alert>
+          <span className="font-semibold">Esta receta usa {inactiveInRecipe.length === 1 ? "un insumo desactivado" : "insumos desactivados"}: </span>
+          {inactiveInRecipe.map((id) => `«${supplyById[id].name}» (${supplyById[id].sku})`).join(", ")}.{" "}
+          Se siguen descontando al terminar el servicio y la tienda revisa su stock para vender. Quítalos con «Quitar … de la
+          receta», agrega el insumo vigente con «Agregar insumo…» y guarda.
+        </Alert>
+      )}
 
       {outside.length > 0 && (
         <Alert>{outside.length} celda(s) de la receta usan tramos de peso que ya no están en la tabla de precios; se quitan al guardar.</Alert>
@@ -282,7 +293,10 @@ export function RecipeMatrixEditor({ config, target, targets, supplies }: Props)
                 title={`${supplyById[id]?.name ?? ""}${avail ? ` · disponible ${qty(availableOf(id))} ${supplyById[id]?.consumption_unit ?? ""}` : ""}`}>
                 <span className="flex min-w-0 items-center gap-1.5">
                   {avail && <span className={cn("size-2 shrink-0 rounded-full", shortCells[id] ? "bg-red-500" : "bg-emerald-500")} aria-hidden />}
-                  <span className="truncate">{supplyById[id]?.name ?? "Insumo"}</span>
+                  <span className={cn("truncate", supplyById[id] && !supplyById[id].is_active && "line-through")}>{supplyById[id]?.name ?? "Insumo"}</span>
+                  {supplyById[id] && !supplyById[id].is_active && (
+                    <span className="shrink-0 rounded bg-amber-100 px-1 text-[10px] font-semibold uppercase text-amber-800">Inactivo</span>
+                  )}
                 </span>
                 <span className={cn("shrink-0 text-xs", shortCells[id] ? "font-semibold text-red-700" : "text-muted-foreground")}>
                   {avail ? `${qty(availableOf(id))} ${supplyById[id]?.consumption_unit ?? ""}` : supplyById[id]?.consumption_unit}
