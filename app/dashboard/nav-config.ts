@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import {
+  Wallet,
   LayoutDashboard,
   ChartColumn,
   CalendarDays,
@@ -81,6 +82,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { href: "/dashboard/facturacion", label: "Facturación electrónica", icon: ReceiptText },
       { href: "/dashboard/finanzas/pagos", label: "Pagos y conciliación", icon: CreditCard, demo: true },
       { href: "/dashboard/finanzas/variable-groomer", label: "Variable groomer", icon: HandCoins, demo: true },
+      { href: "/dashboard/finanzas/gastos", label: "Gastos", icon: Wallet },
       { href: "/dashboard/finanzas/cierre", label: "Cierre mensual / P&L", icon: FileBarChart },
     ],
   },

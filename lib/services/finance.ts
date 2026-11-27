@@ -116,6 +116,19 @@ export interface MonthlyPnl {
   costs: PnlServiceCost[];
   movements: PnlMovement[];
   groomers: PnlGroomer[];
+  /** Gastos operativos del período (C-65). */
+  expenses: {
+    expense_id: string;
+    kind: "one_time" | "monthly" | "annual";
+    category: string;
+    category_label: string;
+    description: string;
+    start_date: string;
+    vehicle: string | null;
+    amount: number;
+    in_period: number;
+  }[];
+  income_tax_percent: number | null;
 }
 
 /** Un mes (AAAA-MM) o un rango de días (AAAA-MM-DD, ambos incluidos; «hoy» = desde y hasta hoy). */

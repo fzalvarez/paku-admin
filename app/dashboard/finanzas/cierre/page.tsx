@@ -7,6 +7,7 @@
 // mes en curso, el costo del groomer se prorratea por días). Las reglas viven en el backend (feature 0024).
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { Download, Loader2, RefreshCw } from "lucide-react";
 import { PageHeader } from "@/components/dashboard/PageHeader";
 import { OrderDetailSheet } from "@/components/orders/OrderDetailSheet";
@@ -19,13 +20,14 @@ import { PAYMENT_METHOD_LABELS } from "@/lib/labels";
 import { getMonthlyPnl, type LineStatus, type MonthlyPnl, type PnlLine, type PnlPeriod } from "@/lib/services/finance";
 import { cn } from "@/lib/utils";
 
-type Detail = "sales" | "costs" | "movements" | "groomers" | "cancelled";
+type Detail = "sales" | "costs" | "movements" | "groomers" | "expenses" | "cancelled";
 
 const DETAILS: { key: Detail; label: string }[] = [
   { key: "sales", label: "Ventas" },
   { key: "costs", label: "Costeo por servicio" },
   { key: "movements", label: "Movimientos de inventario" },
   { key: "groomers", label: "Groomers" },
+  { key: "expenses", label: "Gastos" },
   { key: "cancelled", label: "Pagadas y canceladas" },
 ];
 
@@ -37,6 +39,7 @@ const LINE_DETAIL: Record<string, { detail: Detail; movement?: "consumption" | "
   shrinkage: { detail: "movements", movement: "shrinkage" },
   labor: { detail: "costs" },
   unabsorbed_labor: { detail: "groomers" },
+  operating_expenses: { detail: "expenses" },
 };
 
 const STATUS: Record<LineStatus, { label: string; cls: string }> = {
@@ -496,6 +499,46 @@ export default function CierrePage() {
                           </TableCell>
                           <TableCell className="text-right tabular-nums">{soles(g.assigned)}</TableCell>
                           <TableCell className={cn("text-right tabular-nums", g.unabsorbed < 0 && "text-red-600")}>{soles(g.unabsorbed)}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )
+              )}
+
+              {detail === "expenses" && (
+                data.expenses.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    Sin gastos operativos en el período. Se registran en <Link href="/dashboard/finanzas/gastos" className="underline">Finanzas → Gastos</Link>.
+                  </p>
+                ) : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Fecha</TableHead>
+                        <TableHead>Gasto</TableHead>
+                        <TableHead>Tipo</TableHead>
+                        <TableHead>Vehículo</TableHead>
+                        <TableHead className="text-right">Monto sin IGV</TableHead>
+                        <TableHead className="text-right">En el período</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {data.expenses.map((e) => (
+                        <TableRow key={e.expense_id}>
+                          <TableCell>{day(e.start_date)}</TableCell>
+                          <TableCell>
+                            {e.description}
+                            <span className="block text-xs text-muted-foreground">{e.category_label}</span>
+                          </TableCell>
+                          <TableCell className="text-xs">
+                            {e.kind === "one_time" ? "Único" : e.kind === "monthly" ? "Mensual" : "Anual (÷ 12)"}
+                          </TableCell>
+                          <TableCell className="text-xs">{e.vehicle ?? "—"}</TableCell>
+                          <TableCell className="text-right tabular-nums">
+                            {soles(e.amount)}{e.kind === "monthly" && <span className="block text-xs text-muted-foreground">por mes</span>}
+                          </TableCell>
+                          <TableCell className="text-right font-medium tabular-nums">{soles(e.in_period)}</TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
