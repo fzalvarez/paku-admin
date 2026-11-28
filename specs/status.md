@@ -160,6 +160,7 @@ Detalle en `paku-backend/docs/cambios-api-para-front.md`. Nada de esto está des
 | Inventario · Insumos / Movimientos / Recetas y costeo | C-34 `/admin/inventory/*` | **Conectado** (sin "Demo"). Recetas = tabla pelaje × peso como Precios, por capas (minutos, un insumo por capa), con costo, precio y margen por celda. Movimientos con ajuste de entrada y salida. Costeo de una orden terminada con insumos y mano de obra estimada y real |
 | Groomers · costo | C-37 `/admin/groomer-costs` | **Conectado**: columna "Costo / h servicio" y panel con explicación, registro e historial |
 | Configuración · Parámetros generales | C-35 `/admin/settings` | **Conectado** (sin "Demo"): formulario desde `sections`, guarda solo lo cambiado |
+| Configuración · Parámetros › Integraciones | C-70 `/admin/settings` (`boolean`), `/admin/settings/integrations`, `/admin/settings/changes` | **Conectado** (2026-11-28, sin verificar en navegador): interruptores de HCVet y DNI obligatorio, «Probar conexión» sin credenciales y últimos cambios auditados |
 | CRM · Clientes (y su ficha) | C-36 `/admin/customers*` | **Conectado** (sin "Demo"): filtros en el backend, tarjetas y reglas de segmento desde `/stats` |
 | CRM · Campañas | C-38 `/admin/campaigns*` | **Conectado** (sin "Demo" en el menú). Queda demo solo el envío de avisos (canales y vista del push), marcado en la página |
 | Órdenes · detalle | C-38 `discount_amount` | Muestra "Descuento de campaña" sobre el total |

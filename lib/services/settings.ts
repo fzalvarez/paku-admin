@@ -4,12 +4,12 @@
 import { apiFetch } from "@/lib/apiClient";
 import { parseApiError } from "@/lib/apiHelpers";
 
-export type SettingValue = string | number | null;
+export type SettingValue = string | number | boolean | null;
 
 export interface SettingField {
   key: string;
   label: string;
-  type: "text" | "ruc" | "email" | "phone" | "time" | "percent" | "int" | "amount" | "choice" | "readonly";
+  type: "text" | "ruc" | "email" | "phone" | "time" | "percent" | "int" | "amount" | "choice" | "boolean" | "readonly";
   value: SettingValue;
   default: SettingValue;
   editable: boolean;
@@ -42,3 +42,40 @@ export const updateSettings = (values: Record<string, SettingValue>) =>
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ values }),
   });
+
+// --- Integraciones (paku-backend feature 0029) ---
+
+/** Un cambio auditado de la configuración. Valores nulos = valor por defecto. */
+export interface SettingChange {
+  id: number;
+  key: string;
+  old_value: SettingValue;
+  new_value: SettingValue;
+  changed_by: string | null;
+  changed_at: string;
+}
+
+export const getSettingChanges = (keys: string[] = [], limit = 20) => {
+  const q = new URLSearchParams({ limit: String(limit) });
+  keys.forEach((k) => q.append("key", k));
+  return getJson<SettingChange[]>(`/admin/settings/changes?${q}`);
+};
+
+/** ok | no_configurado | clave_rechazada | no_disponible | error */
+export type IntegrationState = "ok" | "no_configurado" | "clave_rechazada" | "no_disponible" | "error";
+
+/** Estado de conexión: host y si hay clave. El backend nunca devuelve la clave. */
+export interface IntegrationStatus {
+  servicio: "hcvet" | "datosperu";
+  host: string | null;
+  url_configurada: boolean;
+  clave_configurada: boolean;
+  estado: IntegrationState;
+  detalle: string | null;
+  plataforma?: string | null;
+  integracion_activa?: boolean;
+  dni_obligatorio?: boolean;
+}
+
+export const getIntegrationsStatus = () =>
+  getJson<{ hcvet: IntegrationStatus; datosperu: IntegrationStatus }>("/admin/settings/integrations");
