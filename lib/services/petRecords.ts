@@ -19,7 +19,8 @@ export type RecordType =
   | "study_test"
   | "note";
 
-export type RecordRole = "owner" | "groomer" | "admin" | "system";
+// "external": de otro establecimiento o del dueño, traído de HCVet al historial consolidado (paku-backend 0031).
+export type RecordRole = "owner" | "groomer" | "admin" | "system" | "external";
 
 export const RECORD_TYPE_LABELS: Record<RecordType, string> = {
   check_up: "Consulta veterinaria",
@@ -125,6 +126,14 @@ export interface PetRecordOut {
   data: Record<string, unknown>;
   attachment_ids: string[];
   deleted_at: string | null;
+  // Historial consolidado con HCVet (paku-backend 0031), opcionales.
+  source?: "paku" | "hcvet";
+  origin_name?: string | null;
+  author_type?: string | null;
+  professional?: string | null;
+  /** Solo en los de Paku: estado del envío a HCVet. */
+  hcvet_status?: string | null;
+  hcvet_id?: number | null;
 }
 
 export interface PriceCheckOut {

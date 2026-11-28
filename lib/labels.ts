@@ -159,6 +159,7 @@ export const RECORD_ROLE_LABELS: Record<string, string> = {
   groomer: "Groomer",
   admin: "Admin",
   system: "Sistema",
+  external: "Otro establecimiento (HCVet)",
 };
 
 export const SPECIES_LABELS: Record<string, string> = {

@@ -342,6 +342,21 @@ export default function HistorialClinicoPage() {
                   ? `${detailRecord.recorded_by_name} (${label(RECORD_ROLE_LABELS, detailRecord.recorded_by_role)})`
                   : label(RECORD_ROLE_LABELS, detailRecord.recorded_by_role)}
               </p>
+              {/* Historial consolidado con HCVet (paku-backend 0031) */}
+              {detailRecord.author_type && (
+                <p>
+                  <span className="font-medium text-foreground">Autor declarado:</span> {detailRecord.author_type}
+                  {detailRecord.professional ? ` · ${detailRecord.professional}` : ""}
+                </p>
+              )}
+              {detailRecord.source === "hcvet" && (
+                <p className="text-xs text-muted-foreground">
+                  Registrado en otro establecimiento ({detailRecord.origin_name ?? "HCVet"}). Solo lectura.
+                </p>
+              )}
+              {detailRecord.hcvet_status && (
+                <p className="text-xs text-muted-foreground">En HCVet: {detailRecord.hcvet_status}</p>
+              )}
               <div className="border-t pt-3">
                 <p className="font-medium text-foreground mb-1">Datos</p>
                 <div className="space-y-1">
