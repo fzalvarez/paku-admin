@@ -79,3 +79,33 @@ export interface IntegrationStatus {
 
 export const getIntegrationsStatus = () =>
   getJson<{ hcvet: IntegrationStatus; datosperu: IntegrationStatus }>("/admin/settings/integrations");
+
+// --- Cola de sincronización con HCVet (paku-backend feature 0028: /admin/hcvet/operaciones) ---
+
+/** Una operación de la cola. Sin datos personales: ids, estados y errores saneados. */
+export interface HcvetOperation {
+  id: string;
+  user_id: string;
+  entidad: "propietario" | "mascota" | "registro" | string;
+  tipo: string;
+  estado: "pendiente" | "sincronizando" | "sincronizado" | "fallido" | "conflicto" | "bloqueado" | "cancelado" | string;
+  motivo: string | null;
+  ultimo_error: string | null;
+  intentos: number;
+  reintentable: boolean;
+  id_externo: string | null;
+  proximo_intento_en: string | null;
+  creado_en: string;
+  actualizado_en: string;
+  sincronizado_en: string | null;
+}
+
+export const getHcvetOperations = (estado?: string, limit = 50) => {
+  const q = new URLSearchParams({ limit: String(limit) });
+  if (estado) q.set("estado", estado);
+  return getJson<HcvetOperation[]>(`/admin/hcvet/operaciones?${q}`);
+};
+
+/** Vuelve a encolar una operación fallida, en conflicto o bloqueada, con su misma clave de idempotencia. */
+export const retryHcvetOperation = (id: string) =>
+  getJson<HcvetOperation>(`/admin/hcvet/operaciones/${id}/reintentar`, { method: "POST" });

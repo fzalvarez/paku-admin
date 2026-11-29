@@ -14,11 +14,14 @@ import { Switch } from "@/components/ui/switch";
 import { fmtDateTime } from "@/lib/orders";
 import { cn } from "@/lib/utils";
 import {
+  getHcvetOperations,
   getIntegrationsStatus,
   getSettingChanges,
   getSettings,
+  retryHcvetOperation,
   updateSettings,
   type GeneralSettings,
+  type HcvetOperation,
   type IntegrationState,
   type IntegrationStatus,
   type SettingChange,
@@ -203,6 +206,108 @@ function IntegrationsPanel({ refresh, keys, labels }: { refresh: number; keys: s
           </ul>
         )}
       </div>
+      <HcvetQueue />
+    </div>
+  );
+}
+
+// --- Cola de sincronización con HCVet: qué se encoló, qué se envió y qué falló (sin datos personales) ---
+
+const QUEUE_FILTERS = ["", "pendiente", "bloqueado", "fallido", "conflicto", "sincronizado", "cancelado"];
+const RETRYABLE = ["fallido", "conflicto", "bloqueado"];
+
+function HcvetQueue() {
+  const [estado, setEstado] = useState("");
+  const [ops, setOps] = useState<HcvetOperation[] | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+
+  async function load(filter = estado) {
+    setError("");
+    try {
+      setOps(await getHcvetOperations(filter || undefined, 50));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "No se pudo cargar la cola.");
+    }
+  }
+
+  useEffect(() => {
+    load(estado);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [estado]);
+
+  async function retry(id: string) {
+    setBusy(id);
+    try {
+      await retryHcvetOperation(id);
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "No se pudo reintentar.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className="space-y-2 border-t pt-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-medium">Cola de sincronización con HCVet</p>
+        <div className="flex items-center gap-2">
+          <select className="h-8 rounded-md border bg-background px-2 text-xs" value={estado} onChange={(e) => setEstado(e.target.value)}>
+            {QUEUE_FILTERS.map((f) => <option key={f} value={f}>{f || "Todos los estados"}</option>)}
+          </select>
+          <Button size="sm" variant="outline" onClick={() => load()}>Actualizar</Button>
+        </div>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Con la integración apagada las operaciones se guardan y esperan; al encenderla se envían solas en menos de un minuto.
+      </p>
+      {error && <p className="text-sm text-destructive">{error}</p>}
+      {ops && ops.length === 0 && <p className="text-xs text-muted-foreground">Sin operaciones.</p>}
+      {ops && ops.length > 0 && (
+        <div className="overflow-x-auto rounded-md border">
+          <table className="w-full text-xs">
+            <thead className="bg-muted/50 text-left">
+              <tr>
+                <th className="p-2">Creada</th>
+                <th className="p-2">Entidad · tipo</th>
+                <th className="p-2">Estado</th>
+                <th className="p-2">Motivo / error</th>
+                <th className="p-2">Intentos</th>
+                <th className="p-2">Cliente</th>
+                <th className="p-2" />
+              </tr>
+            </thead>
+            <tbody>
+              {ops.map((o) => (
+                <tr key={o.id} className="border-t align-top">
+                  <td className="p-2 whitespace-nowrap">{fmtDateTime(o.creado_en)}</td>
+                  <td className="p-2">{o.entidad} · {o.tipo}</td>
+                  <td className="p-2">
+                    <Badge variant={o.estado === "sincronizado" ? "default" : RETRYABLE.includes(o.estado) ? "destructive" : "outline"}>
+                      {o.estado}
+                    </Badge>
+                  </td>
+                  <td className="p-2 text-muted-foreground">
+                    {o.motivo ?? "—"}
+                    {o.ultimo_error ? ` · ${o.ultimo_error}` : ""}
+                    {o.proximo_intento_en ? ` · próximo: ${fmtDateTime(o.proximo_intento_en)}` : ""}
+                  </td>
+                  <td className="p-2">{o.intentos}</td>
+                  <td className="p-2 font-mono">{o.user_id.slice(0, 8)}</td>
+                  <td className="p-2">
+                    {RETRYABLE.includes(o.estado) && (
+                      <Button size="sm" variant="outline" disabled={busy === o.id} onClick={() => retry(o.id)}>
+                        {busy === o.id ? "…" : "Reintentar"}
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }
