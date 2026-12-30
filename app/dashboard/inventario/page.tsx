@@ -32,6 +32,7 @@ import {
   type SupplyStatus,
 } from "@/lib/services/inventory";
 import { cn } from "@/lib/utils";
+import { limaToday } from "@/lib/dates";
 
 const STATUS_CLS: Record<SupplyStatus, string> = {
   ok: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300",
@@ -101,7 +102,7 @@ function Insumos() {
 
   // Exporta lo filtrado, con el stock y el valor al día de hoy.
   const exportar = () =>
-    downloadCsv(`insumos-paku-${new Date().toISOString().slice(0, 10)}.csv`, [
+    downloadCsv(`insumos-paku-${limaToday()}.csv`, [
       ["codigo", "insumo", "marca", "descripcion", "proveedores", "categoria", "unidad_compra", "contenido", "unidad_consumo", "costo_compra", "costo_unidad", "stock", "minimo", "valor", "estado", "activo"],
       ...rows.map((s) => [s.sku, s.name, s.brand ?? "", s.description ?? "",
         s.suppliers.map(supplierLine).join(" | "), s.category_label, s.purchase_unit, s.purchase_content, s.consumption_unit,

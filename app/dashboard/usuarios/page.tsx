@@ -40,6 +40,7 @@ import {
   yesNo,
   type UserRole,
 } from "@/lib/labels";
+import { limaDate, limaToday } from "@/lib/dates";
 
 type RoleFilter = "all" | UserRole;
 
@@ -73,16 +74,9 @@ type Pet = {
 
 const fmtDate = (iso?: string | null) => {
   if (!iso) return "-";
-  // prefer YYYY-MM-DD
-  const m = /^\d{4}-\d{2}-\d{2}/.exec(iso);
-  if (m) return m[0];
-  try {
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return iso;
-    return d.toISOString().slice(0, 10);
-  } catch {
-    return iso;
-  }
+  // Una fecha sola se muestra tal cual; un instante, como día de Lima.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
+  return limaDate(iso) ?? iso;
 };
 
 const roleLabel = (r: UserRole) => ROLE_LABELS[r] ?? r;
@@ -94,13 +88,12 @@ const roleBadgeVariant = (r: UserRole): "default" | "secondary" => {
 
 const calcAgeLabel = (birthDate?: string | null) => {
   if (!birthDate) return "-";
-  const d = new Date(birthDate);
-  if (Number.isNaN(d.getTime())) return "-";
-
-  const now = new Date();
-  // rough but consistent: convert to total months difference
-  let months = (now.getFullYear() - d.getFullYear()) * 12 + (now.getMonth() - d.getMonth());
-  if (now.getDate() < d.getDate()) months -= 1;
+  // Se compara por partes: new Date("YYYY-MM-DD") es medianoche UTC, que en Lima cae el día anterior.
+  const [by, bm, bd] = birthDate.slice(0, 10).split("-").map(Number);
+  if (!by || !bm || !bd) return "-";
+  const [ty, tm, td] = limaToday().split("-").map(Number);
+  let months = (ty - by) * 12 + (tm - bm);
+  if (td < bd) months -= 1;
   if (months < 0) months = 0;
 
   const years = Math.floor(months / 12);

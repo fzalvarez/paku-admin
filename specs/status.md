@@ -4,7 +4,7 @@
 
 ## Entorno
 
-- Repo activo: `Odyssoft/Paku/paku-admin`. La copia `Odyssoft/paku-admin` está abandonada.
+- La copia vigente en el equipo de desarrollo es `Odyssoft/paku-admin` (comprobado el 2026-12-29: `Odyssoft/Paku/paku-admin` quedó 35 commits atrás).
 - Despliegue: Vercel. Backend: GCP. Se despliega seguido; un despliegue se puede repetir sin problema.
 - Backend de desarrollo: `https://api.paku.com.pe/paku/api/v1` (`.env`). **Tiene desplegados C-01 a
   C-18** de `paku-backend/docs/cambios-api-para-front.md` (commit `0637388`, verificado en su OpenAPI
